@@ -8,11 +8,16 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ArrowLeft, Loader2, Save } from "lucide-react";
+import { ArrowLeft, CircleAlert, Loader2, Save } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useToast } from "@/hooks/use-toast";
+import { BankInstallments } from "@/components/BankInstallments";
+import { insertBankSchema } from "@/shared/schema";
+import { applyPaymentChanges, debtTypes, istanbulDay, type BankPaymentChanges } from "../../../shared/bank-debt";
+import { nextDue, projectBank, updatePlanTerms } from "../../../shared/bank-plan";
 
 export default function AddBank() {
-  const [_, setLocation] = useLocation();
+  const [, setLocation] = useLocation();
   const { toast } = useToast();
   const searchParams = new URLSearchParams(window.location.search);
   const editId = searchParams.get("edit");
@@ -34,55 +39,76 @@ export default function AddBank() {
   const [minPayment, setMinPayment] = useState("");
   const [paymentDueDay, setPaymentDueDay] = useState("5");
   const [isActive, setIsActive] = useState(true);
+  const [paymentChanges, setPaymentChanges] = useState<BankPaymentChanges>({});
+  const [isEditingPayment, setIsEditingPayment] = useState(false);
 
   // Load editing data
   useEffect(() => {
     if (editingBank) {
       setName(editingBank.name);
-      setDebtType(editingBank.debtType);
+      setDebtType(editingBank.debtType === "Overdraft" ? "KMH" : editingBank.debtType);
       setTotalDebt(editingBank.totalDebt);
       setInterestRate(editingBank.interestRate);
       setInterestType(editingBank.interestType);
       setMinPaymentType(editingBank.minPaymentType || "amount");
       setMinPayment(editingBank.minPaymentAmount);
-      setPaymentDueDay(String(editingBank.paymentDueDay));
+      setPaymentDueDay(String(editingBank.paymentDueDay ?? 5));
       setIsActive(editingBank.isActive || false);
     }
   }, [editingBank]);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name || !totalDebt || !interestRate || !minPayment) {
-      toast({ title: "Error", description: "Please fill all required fields", variant: "destructive" });
+  const validation = insertBankSchema.safeParse({
+    name: name.trim(),
+    debtType,
+    totalDebt,
+    interestRate,
+    interestType,
+    minPaymentType,
+    minPaymentAmount: minPayment,
+    paymentDueDay: Number(paymentDueDay),
+    isActive,
+    customPayments: paymentChanges,
+  });
+  const payload = validation.success ? validation.data : undefined;
+  const today = istanbulDay();
+  const planInput = payload && (!editId || editingBank) ? {
+    totalDebt: payload.totalDebt,
+    minPaymentAmount: payload.minPaymentAmount,
+    interestRate: payload.interestRate,
+    interestType,
+    minPaymentType,
+    paymentDueDay: Number(paymentDueDay),
+    isActive,
+    ...(editingBank ? updatePlanTerms(editingBank, payload, today) : {
+      balanceDay: today,
+      nextPaymentDay: nextDue(today, Number(paymentDueDay)),
+      unpaidCharges: "0",
+      paidMonths: [],
+      customPayments: applyPaymentChanges({}, paymentChanges),
+    }),
+  } : undefined;
+
+  const handleSubmit = () => {
+    if (!payload || !payload.name || !planInput) {
+      toast({ title: "Banka bilgilerini ve tutarları kontrol edin.", variant: "destructive" });
       return;
     }
-
-    const payload = {
-      name,
-      debtType,
-      totalDebt,
-      interestRate,
-      interestType,
-      minPaymentType,
-      minPaymentAmount: minPayment,
-      paymentDueDay: parseInt(paymentDueDay),
-      isActive
-    };
 
     if (editId) {
       updateBank({ id: Number(editId), ...payload }, {
         onSuccess: () => {
-          toast({ title: "Bank Updated" });
+          toast({ title: "Banka güncellendi" });
           setLocation("/banks");
         },
-        onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" })
+        onError: () => toast({ title: "Banka güncellenemedi.", variant: "destructive" })
       });
     } else {
       createBank(payload, {
         onSuccess: () => {
-          toast({ title: "Bank Added" });
+          toast({ title: "Banka eklendi" });
           setLocation("/banks");
-        }
+        },
+        onError: () => toast({ title: "Banka bilgilerini ve tutarları kontrol edin.", variant: "destructive" }),
       });
     }
   };
@@ -109,30 +135,46 @@ export default function AddBank() {
               </div>
               
               <div className="space-y-2">
-                <Label>Tür</Label>
+                <div className="flex items-center gap-1">
+                  <Label htmlFor="debt-type">Borç türü</Label>
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button type="button" variant="ghost" size="icon" className="h-6 w-6" aria-label="Borç türlerini açıkla">
+                        <CircleAlert className="h-4 w-4" />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="w-80 text-sm">
+                      <dl className="space-y-3">
+                        {debtTypes.map((type) => (
+                          <div key={type.value}>
+                            <dt className="font-semibold">{type.label}</dt>
+                            <dd className="text-muted-foreground">{type.description}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </PopoverContent>
+                  </Popover>
+                </div>
                 <Select value={debtType} onValueChange={setDebtType}>
-                  <SelectTrigger>
+                  <SelectTrigger id="debt-type">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="Credit Card">Kredi Kartı</SelectItem>
-                    <SelectItem value="Overdraft">Kredili Mevduat Hesabı (KMH)</SelectItem>
-                    <SelectItem value="KMH">KMH</SelectItem>
-                    <SelectItem value="Flexible Account">Esnek Hesap</SelectItem>
+                    {debtTypes.map((type) => <SelectItem key={type.value} value={type.value}>{type.label}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="debt">Toplam Borç Tutarı</Label>
-                <Input type="number" id="debt" value={totalDebt} onChange={e => setTotalDebt(e.target.value)} placeholder="0.00" />
+                <Label htmlFor="debt">Borç anaparası</Label>
+                <Input inputMode="decimal" id="debt" value={totalDebt} onChange={e => setTotalDebt(e.target.value)} placeholder="0,00" />
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="minPayment">Minimum Aylık Ödeme</Label>
+                <Label htmlFor="minPayment">Varsayılan aylık ödeme</Label>
                 <div className="flex gap-2">
                   <Input 
-                    type="number" 
+                    inputMode="decimal"
                     id="minPayment" 
                     value={minPayment} 
                     onChange={e => setMinPayment(e.target.value)} 
@@ -152,8 +194,8 @@ export default function AddBank() {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="interest">Faiz Oranı (%)</Label>
-                <Input type="number" id="interest" value={interestRate} onChange={e => setInterestRate(e.target.value)} placeholder="Örn: 4.25" />
+                <Label htmlFor="interest">Vergi hariç faiz oranı (%)</Label>
+                <Input inputMode="decimal" id="interest" value={interestRate} onChange={e => setInterestRate(e.target.value)} placeholder="Örn. 4,08" />
               </div>
 
               <div className="space-y-2">
@@ -180,12 +222,24 @@ export default function AddBank() {
               </div>
             </div>
 
-            <Button onClick={handleSubmit} className="w-full mt-6" disabled={isPending}>
-              {isPending ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Save className="w-4 h-4 mr-2" />}
-              Bankayı Kaydet
-            </Button>
           </CardContent>
         </Card>
+      </div>
+      {planInput && (
+        <BankInstallments
+          projection={projectBank(planInput, today)}
+          overrides={planInput.customPayments}
+          isDraft
+          pending={isPending}
+          onEditingChange={setIsEditingPayment}
+          onChange={(month, value) => setPaymentChanges((changes) => ({ ...changes, [month]: value }))}
+        />
+      )}
+      <div className="flex justify-end">
+        <Button onClick={handleSubmit} disabled={isPending || isEditingPayment || (!!editId && !editingBank)}>
+          {isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+          Bankayı Kaydet
+        </Button>
       </div>
     </Layout>
   );

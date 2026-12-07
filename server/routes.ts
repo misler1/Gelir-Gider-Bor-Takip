@@ -1,28 +1,64 @@
 
-import type { Express } from "express";
+import { Router, type Express, type NextFunction, type Request, type Response } from "express";
 import type { Server } from "http";
-import { storage } from "./storage";
+import { BankPaymentError, DatabaseStorage, ScheduleConflict, storage } from "./storage";
 import { api } from "@shared/routes";
+import { scenarioInput } from "@shared/schema";
+import { createScenario, findScenario, listScenarios } from "./scenarios";
 import { z } from "zod";
+import { istanbulDay } from "@shared/bank-debt";
+import { projectBank } from "@shared/bank-plan";
 
 export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
 
-  // === INCOMES ===
-  app.get(api.incomes.list.path, async (req, res) => {
-    const incomes = await storage.getIncomes();
-    res.json(incomes);
-  });
+  const ledger = Router();
+  const handle = (handler: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) =>
+    (req: Request, res: Response, next: NextFunction) => { void handler(req, res, next).catch(next); };
+  const relative = (path: string) => path.slice("/api".length);
+  const scopedStorage = (res: Response) => res.locals.ledger as DatabaseStorage;
 
-  app.get(api.incomes.get.path, async (req, res) => {
-    const income = await storage.getIncome(Number(req.params.id));
+  app.get("/api/scenarios", handle(async (_req, res) => {
+    res.json(await listScenarios());
+  }));
+  app.post("/api/scenarios", handle(async (req, res) => {
+    const input = scenarioInput.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ message: "Senaryo adını ve başlangıç seçimini kontrol edin." });
+    const scenario = await createScenario(input.data);
+    if (!scenario) return res.status(409).json({ message: "Bu adda bir senaryo zaten var." });
+    res.status(201).json(scenario);
+  }));
+  app.get("/api/scenarios/:scenarioId", handle(async (req, res) => {
+    const scenario = await findScenario(Number(req.params.scenarioId));
+    if (!scenario) return res.status(404).json({ message: "Senaryo bulunamadı." });
+    res.json(scenario);
+  }));
+  app.use("/api/scenarios/:scenarioId", handle(async (req, res, next) => {
+    const scenario = await findScenario(Number(req.params.scenarioId));
+    if (!scenario) return res.status(404).json({ message: "Senaryo bulunamadı." });
+    res.locals.ledger = new DatabaseStorage(scenario.id);
+    next();
+  }), ledger);
+  app.use("/api", (_req, res, next) => {
+    res.locals.ledger = storage;
+    next();
+  }, ledger);
+
+  // === INCOMES ===
+  ledger.get(relative(api.incomes.list.path), handle(async (req, res) => {
+    const incomes = await scopedStorage(res).getIncomes();
+    res.json(incomes);
+  }));
+
+  ledger.get(relative(api.incomes.get.path), handle(async (req, res) => {
+    const income = await scopedStorage(res).getIncome(Number(req.params.id));
     if (!income) return res.status(404).json({ message: "Income not found" });
     res.json(income);
-  });
+  }));
 
-  app.post(api.incomes.create.path, async (req, res) => {
+  ledger.post(relative(api.incomes.create.path), handle(async (req, res) => {
     try {
       // Explicitly transform inputs if needed before parsing
       const body = {
@@ -36,9 +72,10 @@ export async function registerRoutes(
         })) || []
       };
       const input = api.incomes.create.input.parse(body);
-      const income = await storage.createIncome(input);
+      const income = await scopedStorage(res).createIncome(input);
       res.status(201).json(income);
     } catch (err) {
+      if (err instanceof ScheduleConflict) return res.status(409).json({ message: err.message });
       if (err instanceof z.ZodError) {
         return res.status(400).json({
           message: err.errors[0].message,
@@ -47,9 +84,9 @@ export async function registerRoutes(
       }
       res.status(500).json({ message: "Internal server error" });
     }
-  });
+  }));
 
-  app.put(api.incomes.update.path, async (req, res) => {
+  ledger.put(relative(api.incomes.update.path), handle(async (req, res) => {
     try {
       const body = {
         ...req.body,
@@ -62,9 +99,11 @@ export async function registerRoutes(
         }))
       };
       const input = api.incomes.update.input.parse(body);
-      const updated = await storage.updateIncome(Number(req.params.id), input);
+      const updated = await scopedStorage(res).updateIncome(Number(req.params.id), input);
+      if (!updated) return res.status(404).json({ message: "Gelir bulunamadı." });
       res.json(updated);
     } catch (err) {
+      if (err instanceof ScheduleConflict) return res.status(409).json({ message: err.message });
       if (err instanceof z.ZodError) {
         return res.status(400).json({
           message: err.errors[0].message,
@@ -73,25 +112,32 @@ export async function registerRoutes(
       }
       res.status(500).json({ message: "Internal server error" });
     }
-  });
+  }));
 
-  app.delete(api.incomes.delete.path, async (req, res) => {
-    await storage.deleteIncome(Number(req.params.id));
-    res.sendStatus(204);
-  });
+  ledger.delete(relative(api.incomes.delete.path), handle(async (req, res, next) => {
+    try {
+      await scopedStorage(res).deleteIncome(Number(req.params.id));
+      res.sendStatus(204);
+    } catch (err) {
+      if (err instanceof ScheduleConflict) return res.status(409).json({ message: err.message });
+      next(err);
+    }
+  }));
 
   // === INCOME ENTRIES ===
-  app.get(api.incomeEntries.list.path, async (req, res) => {
-    const entries = await storage.getIncomeEntries();
+  ledger.get(relative(api.incomeEntries.list.path), handle(async (req, res) => {
+    const entries = await scopedStorage(res).getIncomeEntries();
     res.json(entries);
-  });
+  }));
 
-  app.put(api.incomeEntries.update.path, async (req, res) => {
+  ledger.put(relative(api.incomeEntries.update.path), handle(async (req, res) => {
     try {
       const input = api.incomeEntries.update.input.parse(req.body);
-      const updated = await storage.updateIncomeEntry(Number(req.params.id), input);
+      const updated = await scopedStorage(res).updateIncomeEntry(Number(req.params.id), input);
+      if (!updated) return res.status(404).json({ message: "Gelir hareketi bulunamadı." });
       res.json(updated);
     } catch (err) {
+      if (err instanceof ScheduleConflict) return res.status(409).json({ message: err.message });
       if (err instanceof z.ZodError) {
         return res.status(400).json({
           message: err.errors[0].message,
@@ -100,21 +146,21 @@ export async function registerRoutes(
       }
       res.status(500).json({ message: "Internal server error" });
     }
-  });
+  }));
 
   // === EXPENSES ===
-  app.get(api.expenses.list.path, async (req, res) => {
-    const expenses = await storage.getExpenses();
+  ledger.get(relative(api.expenses.list.path), handle(async (req, res) => {
+    const expenses = await scopedStorage(res).getExpenses();
     res.json(expenses);
-  });
+  }));
 
-  app.get(api.expenses.get.path, async (req, res) => {
-    const expense = await storage.getExpense(Number(req.params.id));
+  ledger.get(relative(api.expenses.get.path), handle(async (req, res) => {
+    const expense = await scopedStorage(res).getExpense(Number(req.params.id));
     if (!expense) return res.status(404).json({ message: "Expense not found" });
     res.json(expense);
-  });
+  }));
 
-  app.post(api.expenses.create.path, async (req, res) => {
+  ledger.post(relative(api.expenses.create.path), handle(async (req, res) => {
     try {
       const body = {
         ...req.body,
@@ -127,7 +173,7 @@ export async function registerRoutes(
         })) || []
       };
       const input = api.expenses.create.input.parse(body);
-      const expense = await storage.createExpense(input);
+      const expense = await scopedStorage(res).createExpense(input);
       res.status(201).json(expense);
     } catch (err) {
       if (err instanceof z.ZodError) {
@@ -138,9 +184,9 @@ export async function registerRoutes(
       }
       res.status(500).json({ message: "Internal server error" });
     }
-  });
+  }));
 
-  app.put(api.expenses.update.path, async (req, res) => {
+  ledger.put(relative(api.expenses.update.path), handle(async (req, res) => {
     try {
       const body = {
         ...req.body,
@@ -153,9 +199,11 @@ export async function registerRoutes(
         }))
       };
       const input = api.expenses.update.input.parse(body);
-      const updated = await storage.updateExpense(Number(req.params.id), input);
+      const updated = await scopedStorage(res).updateExpense(Number(req.params.id), input);
+      if (!updated) return res.status(404).json({ message: "Gider bulunamadı." });
       res.json(updated);
     } catch (err) {
+      if (err instanceof BankPaymentError || err instanceof ScheduleConflict) return res.status(409).json({ message: err.message });
       if (err instanceof z.ZodError) {
         return res.status(400).json({
           message: err.errors[0].message,
@@ -164,25 +212,35 @@ export async function registerRoutes(
       }
       res.status(500).json({ message: "Internal server error" });
     }
-  });
+  }));
 
-  app.delete(api.expenses.delete.path, async (req, res) => {
-    await storage.deleteExpense(Number(req.params.id));
-    res.sendStatus(204);
-  });
+  ledger.delete(relative(api.expenses.delete.path), handle(async (req, res, next) => {
+    try {
+      await scopedStorage(res).deleteExpense(Number(req.params.id));
+      res.sendStatus(204);
+    } catch (error) {
+      if (error instanceof BankPaymentError) return res.status(409).json({ message: error.message });
+      next(error);
+    }
+  }));
 
   // === EXPENSE ENTRIES ===
-  app.get(api.expenseEntries.list.path, async (req, res) => {
-    const entries = await storage.getExpenseEntries();
-    res.json(entries);
-  });
+  ledger.get(relative(api.expenseEntries.list.path), handle(async (_req, res, next) => {
+    try {
+      res.json(await scopedStorage(res).getExpenseEntries());
+    } catch (error) {
+      next(error);
+    }
+  }));
 
-  app.put(api.expenseEntries.update.path, async (req, res) => {
+  ledger.put(relative(api.expenseEntries.update.path), handle(async (req, res) => {
     try {
       const input = api.expenseEntries.update.input.parse(req.body);
-      const updated = await storage.updateExpenseEntry(Number(req.params.id), input);
+      const updated = await scopedStorage(res).updateExpenseEntry(Number(req.params.id), input);
+      if (!updated) return res.status(404).json({ message: "Düzenlenebilir gider hareketi bulunamadı." });
       res.json(updated);
     } catch (err) {
+      if (err instanceof ScheduleConflict) return res.status(409).json({ message: err.message });
       if (err instanceof z.ZodError) {
         return res.status(400).json({
           message: err.errors[0].message,
@@ -191,21 +249,44 @@ export async function registerRoutes(
       }
       res.status(500).json({ message: "Internal server error" });
     }
-  });
+  }));
 
   // === BANKS ===
-  app.get(api.banks.list.path, async (req, res) => {
-    const banks = await storage.getBanks();
+  ledger.get(relative(api.banks.list.path), handle(async (req, res) => {
+    const banks = await scopedStorage(res).getBanks();
     res.json(banks);
-  });
+  }));
 
-  app.get(api.banks.get.path, async (req, res) => {
-    const bank = await storage.getBank(Number(req.params.id));
+  ledger.get(relative(api.banks.get.path), handle(async (req, res) => {
+    const bank = await scopedStorage(res).getBank(Number(req.params.id));
     if (!bank) return res.status(404).json({ message: "Bank not found" });
     res.json(bank);
-  });
+  }));
 
-  app.post(api.banks.create.path, async (req, res) => {
+  ledger.get(relative(api.banks.plan.path), handle(async (req, res, next) => {
+    try {
+      const bank = await scopedStorage(res).getBank(Number(req.params.id));
+      if (!bank) return res.status(404).json({ message: "Banka bulunamadı." });
+      res.json(projectBank(bank, istanbulDay()));
+    } catch (error) {
+      next(error);
+    }
+  }));
+
+  ledger.post(relative(api.banks.pay.path), handle(async (req, res, next) => {
+    try {
+      const input = api.banks.pay.input.parse(req.body);
+      const payment = await scopedStorage(res).recordBankPayment(Number(req.params.id), input);
+      if (!payment) return res.status(404).json({ message: "Banka bulunamadı." });
+      res.status(201).json(payment);
+    } catch (error) {
+      if (error instanceof z.ZodError) return res.status(400).json({ message: "Ödeme bilgilerini kontrol edin." });
+      if (error instanceof BankPaymentError) return res.status(409).json({ message: error.message });
+      next(error);
+    }
+  }));
+
+  ledger.post(relative(api.banks.create.path), handle(async (req, res) => {
     try {
       const body = {
         ...req.body,
@@ -215,7 +296,7 @@ export async function registerRoutes(
         minPaymentAmount: String(req.body.minPaymentAmount)
       };
       const input = api.banks.create.input.parse(body);
-      const bank = await storage.createBank(input);
+      const bank = await scopedStorage(res).createBank(input);
       res.status(201).json(bank);
     } catch (err) {
       if (err instanceof z.ZodError) {
@@ -226,12 +307,13 @@ export async function registerRoutes(
       }
       res.status(500).json({ message: "Internal server error" });
     }
-  });
+  }));
 
-  app.put(api.banks.update.path, async (req, res) => {
+  ledger.put(relative(api.banks.update.path), handle(async (req, res) => {
     try {
       const input = api.banks.update.input.parse(req.body);
-      const bank = await storage.updateBank(Number(req.params.id), input);
+      const bank = await scopedStorage(res).updateBank(Number(req.params.id), input);
+      if (!bank) return res.status(404).json({ message: "Banka bulunamadı." });
       res.json(bank);
     } catch (err) {
       if (err instanceof z.ZodError) {
@@ -242,12 +324,12 @@ export async function registerRoutes(
       }
       res.status(500).json({ message: "Internal server error" });
     }
-  });
+  }));
 
-  app.delete(api.banks.delete.path, async (req, res) => {
-    await storage.deleteBank(Number(req.params.id));
+  ledger.delete(relative(api.banks.delete.path), handle(async (req, res) => {
+    await scopedStorage(res).deleteBank(Number(req.params.id));
     res.sendStatus(204);
-  });
+  }));
 
   return httpServer;
 }

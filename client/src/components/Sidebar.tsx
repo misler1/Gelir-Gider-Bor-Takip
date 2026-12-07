@@ -1,65 +1,63 @@
+import { useContext } from "react";
 import { Link, useLocation } from "wouter";
-import { 
-  LayoutDashboard, 
-  Wallet, 
-  CreditCard, 
+import {
+  ArrowDownLeft,
+  Wallet,
+  CreditCard,
   Landmark,
-  PiggyBank
+  Layers,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ScenarioContext } from "@/lib/scenario";
+import { AppBrand } from "@/components/AppBrand";
 
 const items = [
-  { href: "/income", icon: Wallet, label: "Income" },
-  { href: "/expenses", icon: CreditCard, label: "Expenses" },
-  { href: "/banks", icon: Landmark, label: "Banks & Debts" },
+  { href: "/wallet", icon: Wallet, label: "Hesap (Cüzdan)" },
+  { href: "/income", icon: ArrowDownLeft, label: "Gelenler" },
+  { href: "/expenses", icon: CreditCard, label: "Gidenler" },
+  { href: "/banks", icon: Landmark, label: "Bankalar ve borçlar" },
+  { href: "/scenarios", icon: Layers, label: "Senaryolar" },
 ];
 
-export function Sidebar() {
+export function Sidebar({ mobile = false, onNavigate }: {
+  mobile?: boolean;
+  onNavigate?: () => void;
+}) {
   const [location] = useLocation();
+  const scenario = useContext(ScenarioContext);
 
   return (
-    <aside className="w-64 min-h-screen bg-card border-r border-border hidden md:flex flex-col">
-      <div className="p-8 pb-4">
-        <div className="flex items-center gap-3 text-primary">
-          <PiggyBank className="w-8 h-8" />
-          <h1 className="text-xl font-bold font-display tracking-tight text-foreground">
-            FinTracker
-          </h1>
-        </div>
-      </div>
+    <aside className={cn("flex-col border-r border-border bg-card", mobile ? "flex h-full w-full" : "hidden min-h-screen w-64 md:flex")}>
+      <AppBrand className="px-6 pb-4 pt-8" />
 
       <nav className="flex-1 px-4 py-4 space-y-2">
         {items.map((item) => {
-          const isActive = location.startsWith(item.href);
+          const home = scenario ? "/wallet" : "/income";
+          const isActive = location.startsWith(item.href) || (location === "/" && item.href === home);
           return (
-            <Link key={item.href} href={item.href}>
-              <div
+            <Link
+              key={item.href}
+              href={item.href === "/scenarios" ? "~/scenarios" : item.href}
+              onClick={onNavigate}
+              aria-current={isActive ? "page" : undefined}
+              className={cn(
+                "flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 cursor-pointer group",
+                isActive
+                  ? "bg-primary text-primary-foreground shadow-md shadow-primary/20"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              )}
+            >
+              <item.icon
                 className={cn(
-                  "flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 cursor-pointer group",
-                  isActive
-                    ? "bg-primary text-primary-foreground shadow-md shadow-primary/20"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                  "w-5 h-5 transition-transform",
+                  isActive ? "scale-105" : "group-hover:scale-110"
                 )}
-              >
-                <item.icon
-                  className={cn(
-                    "w-5 h-5 transition-transform",
-                    isActive ? "scale-105" : "group-hover:scale-110"
-                  )}
-                />
-                <span className="font-medium text-sm">{item.label}</span>
-              </div>
+              />
+              <span className="font-medium text-sm">{item.label}</span>
             </Link>
           );
         })}
       </nav>
-
-      <div className="p-4 border-t border-border">
-        <div className="px-4 py-3 bg-muted/50 rounded-xl text-xs text-muted-foreground">
-          <p className="font-semibold text-foreground">Pro Plan</p>
-          <p>Financial goals active</p>
-        </div>
-      </div>
     </aside>
   );
 }

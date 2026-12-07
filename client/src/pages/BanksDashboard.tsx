@@ -30,59 +30,50 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { useBanks, useDeleteBank, useUpdateBank } from "@/hooks/use-banks";
+import { useBanks, useDeleteBank, usePayBank } from "@/hooks/use-banks";
+import { useExpenseEntries } from "@/hooks/use-expenses";
+import { formatMoney, todayKey, toCents } from "@/lib/ledger";
+import { debtTypeLabel, decimal } from "../../../shared/bank-debt";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 
 export default function BanksDashboard() {
   const [_, setLocation] = useLocation();
   const { data: banks, isLoading } = useBanks();
   const { mutate: deleteBank } = useDeleteBank();
-  const { mutate: updateBank } = useUpdateBank();
+  const { mutate: payBank, isPending: isPaying } = usePayBank();
+  const { data: entries } = useExpenseEntries();
   const { toast } = useToast();
 
   const [extraPaymentAmount, setExtraPaymentAmount] = useState("");
   const [selectedBankId, setSelectedBankId] = useState<number | null>(null);
   const [isExtraPaymentOpen, setIsExtraPaymentOpen] = useState(false);
+  const [paymentKey, setPaymentKey] = useState("");
 
-  const totalMinPayment = banks?.reduce((sum, bank) => {
-    // Bu ay ödeme yapılmış mı kontrol et
-    const currentMonth = new Date().toISOString().slice(0, 7); // yyyy-MM
-    if (bank.paidMonths?.includes(currentMonth)) {
-      return sum;
-    }
-
-    const amount = Number(bank.minPaymentAmount);
-    if (bank.minPaymentType === "percentage") {
-      return sum + (Number(bank.totalDebt) * amount / 100);
-    }
-    return sum + amount;
-  }, 0) || 0;
+  const currentMonth = todayKey().slice(0, 7);
+  const totalMinPayment = entries?.filter((entry) => entry.bankMonth === currentMonth)
+    .reduce((sum, entry) => sum + toCents(entry.amount), 0);
 
   const handleExtraPayment = () => {
-    if (!selectedBankId || !extraPaymentAmount || isNaN(Number(extraPaymentAmount))) return;
-
-    const bank = banks?.find(b => b.id === selectedBankId);
-    if (!bank) return;
-
-    const newDebt = Math.max(0, Number(bank.totalDebt) - Number(extraPaymentAmount));
-
-    updateBank({
+    if (!selectedBankId || !/^\d{1,12}(?:[.,]\d{1,2})?$/.test(extraPaymentAmount.trim()) || decimal(extraPaymentAmount) <= 0) return;
+    payBank({
       id: selectedBankId,
-      totalDebt: newDebt.toString()
+      kind: "extra",
+      requestId: paymentKey,
+      amount: extraPaymentAmount.trim(),
     }, {
-      onSuccess: () => {
+      onSuccess: (result) => {
         toast({
-          title: "Ara Ödeme Başarılı",
-          description: `₺${Number(extraPaymentAmount).toLocaleString()} tutarındaki ara ödeme borçtan düşüldü.`,
+          title: "Ara ödeme kaydedildi",
+          description: `${formatMoney(toCents(result.amount))} cüzdandan düşüldü.`,
         });
         setIsExtraPaymentOpen(false);
         setExtraPaymentAmount("");
         setSelectedBankId(null);
       },
-      onError: () => {
+      onError: (error) => {
         toast({
           title: "Hata",
-          description: "Ara ödeme kaydedilirken bir hata oluştu.",
+          description: error.message,
           variant: "destructive",
         });
       }
@@ -121,9 +112,9 @@ export default function BanksDashboard() {
                   <TrendingDown className="w-5 h-5" />
                 </div>
                 <div>
-                  <p className="text-sm font-medium text-muted-foreground">Toplam Aylık Asgari Ödeme</p>
+                  <p className="text-sm font-medium text-muted-foreground">Bu ay planlanan taksitler</p>
                   <h2 className="text-2xl font-bold text-indigo-600 dark:text-indigo-400 font-mono">
-                    ₺{totalMinPayment.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    {totalMinPayment === undefined ? "—" : formatMoney(totalMinPayment)}
                   </h2>
                 </div>
               </div>
@@ -135,7 +126,11 @@ export default function BanksDashboard() {
               <Button 
                 variant="outline" 
                 className="h-full border-dashed border-2 hover:border-indigo-500 hover:bg-indigo-50/50 transition-all group"
-                onClick={() => setSelectedBankId(null)}
+                onClick={() => {
+                  setSelectedBankId(null);
+                  setExtraPaymentAmount("");
+                  setPaymentKey(crypto.randomUUID());
+                }}
               >
                 <div className="flex items-center gap-3">
                   <div className="p-2 bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 rounded-full group-hover:scale-110 transition-transform">
@@ -143,7 +138,7 @@ export default function BanksDashboard() {
                   </div>
                   <div className="text-left">
                     <p className="text-sm font-medium">Ara Ödeme Yap</p>
-                    <p className="text-xs text-muted-foreground">Herhangi bir bankaya ekstra ödeme gönder</p>
+                    <p className="text-xs text-muted-foreground">Yaptığın ek ödemeyi kaydet</p>
                   </div>
                 </div>
               </Button>
@@ -163,9 +158,9 @@ export default function BanksDashboard() {
                       <SelectValue placeholder="Banka seçin..." />
                     </SelectTrigger>
                     <SelectContent>
-                      {banks?.map((bank) => (
+                      {banks?.filter((bank) => toCents(bank.totalDebt) + toCents(bank.unpaidCharges) > 0).map((bank) => (
                         <SelectItem key={bank.id} value={bank.id.toString()}>
-                          {bank.name} (Kalan: ₺{Number(bank.totalDebt).toLocaleString()})
+                          {bank.name}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -175,7 +170,7 @@ export default function BanksDashboard() {
                   <Label htmlFor="amount">Ödeme Tutarı (₺)</Label>
                   <Input
                     id="amount"
-                    type="number"
+                    inputMode="decimal"
                     placeholder="0.00"
                     value={extraPaymentAmount}
                     onChange={(e) => setExtraPaymentAmount(e.target.value)}
@@ -184,7 +179,7 @@ export default function BanksDashboard() {
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={() => setIsExtraPaymentOpen(false)}>İptal</Button>
-                <Button onClick={handleExtraPayment} className="bg-indigo-600">Ödemeyi Kaydet</Button>
+                <Button onClick={handleExtraPayment} disabled={isPaying || !selectedBankId || decimal(extraPaymentAmount) <= 0} className="bg-indigo-600">Ödemeyi Kaydet</Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
@@ -210,7 +205,7 @@ export default function BanksDashboard() {
                 <div className="flex justify-between items-start">
                   <div>
                     <CardTitle className="text-lg">{bank.name}</CardTitle>
-                    <CardDescription>{bank.debtType}</CardDescription>
+                    <CardDescription>{debtTypeLabel(bank.debtType)}</CardDescription>
                   </div>
                   <div className="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
                     <Landmark className="w-5 h-5" />
@@ -219,9 +214,9 @@ export default function BanksDashboard() {
               </CardHeader>
               <CardContent className="space-y-4 pb-4">
                 <div>
-                  <p className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Toplam Borç</p>
+                  <p className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Kayıtlı borç</p>
                   <p className="text-2xl font-bold text-foreground font-mono">
-                    ₺{Number(bank.totalDebt).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    {formatMoney(toCents(bank.totalDebt) + toCents(bank.unpaidCharges))}
                   </p>
                 </div>
                 
@@ -233,7 +228,7 @@ export default function BanksDashboard() {
                   <div>
                     <p className="text-xs text-muted-foreground">Asgari Ödeme</p>
                     <p className="font-medium text-rose-600">
-                      {bank.minPaymentType === "percentage" ? `%${bank.minPaymentAmount}` : `₺${Number(bank.minPaymentAmount).toLocaleString()}`}
+                      {bank.minPaymentType === "percentage" ? `%${bank.minPaymentAmount}` : formatMoney(toCents(bank.minPaymentAmount))}
                     </p>
                   </div>
                 </div>
@@ -244,6 +239,7 @@ export default function BanksDashboard() {
                      variant="ghost"
                      size="sm"
                      className="text-muted-foreground hover:text-indigo-600"
+                     aria-label={`Banka borcunu düzenle: ${bank.name}`}
                      onClick={() => setLocation(`/banks/add?edit=${bank.id}`)}
                    >
                      <Edit2 className="w-4 h-4" />
@@ -257,7 +253,7 @@ export default function BanksDashboard() {
                     <AlertDialogContent>
                       <AlertDialogHeader>
                         <AlertDialogTitle>{bank.name} silinsin mi?</AlertDialogTitle>
-                        <AlertDialogDescription>Bu işlem bankayı ve tüm ödeme geçmişini kaldıracaktır.</AlertDialogDescription>
+                        <AlertDialogDescription>Bankanın planlanan taksitleri kaldırılır. Kaydedilen ödemeler gider geçmişinde kalır.</AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter>
                         <AlertDialogCancel>İptal</AlertDialogCancel>

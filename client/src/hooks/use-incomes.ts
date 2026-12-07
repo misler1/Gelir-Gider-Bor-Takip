@@ -1,3 +1,4 @@
+import { useLedgerPath } from "@/lib/scenario";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, buildUrl } from "../shared/routes";
 import type {
@@ -7,10 +8,11 @@ import type {
 
 // === INCOMES (Master Definitions) ===
 export function useIncomes() {
+  const ledgerPath = useLedgerPath();
   return useQuery({
-    queryKey: [api.incomes.list.path],
-    queryFn: async () => {
-      const res = await fetch(api.incomes.list.path);
+    queryKey: [ledgerPath(api.incomes.list.path)],
+    queryFn: async ({ signal }) => {
+      const res = await fetch(ledgerPath(api.incomes.list.path), { signal });
       if (!res.ok) throw new Error("Failed to fetch incomes");
       return api.incomes.list.responses[200].parse(await res.json());
     },
@@ -18,59 +20,73 @@ export function useIncomes() {
 }
 
 export function useCreateIncome() {
+  const ledgerPath = useLedgerPath();
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async (data: CreateIncomeRequest) => {
-      const res = await fetch(api.incomes.create.path, {
+      const res = await fetch(ledgerPath(api.incomes.create.path), {
         method: api.incomes.create.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       });
-      if (!res.ok) throw new Error("Failed to create income");
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.message || "Gelir kaydedilemedi.");
+      }
       return api.incomes.create.responses[201].parse(await res.json());
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [api.incomes.list.path] });
-      queryClient.invalidateQueries({ queryKey: [api.incomeEntries.list.path] });
+    onSuccess: async () => {
+      const queries = [api.incomes.list.path, api.incomeEntries.list.path]
+        .map((path) => ({ queryKey: [ledgerPath(path)] }));
+      await Promise.all(queries.map((query) => queryClient.cancelQueries(query)));
+      await Promise.all(queries.map((query) => queryClient.invalidateQueries(query)));
     },
   });
 }
 
 export function useDeleteIncome() {
+  const ledgerPath = useLedgerPath();
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async (id: number) => {
-      const url = buildUrl(api.incomes.delete.path, { id });
+      const url = buildUrl(ledgerPath(api.incomes.delete.path), { id });
       const res = await fetch(url, { method: api.incomes.delete.method });
-      if (!res.ok) throw new Error("Failed to delete income");
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.message || "Gelir silinemedi.");
+      }
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [api.incomes.list.path] });
-      queryClient.invalidateQueries({ queryKey: [api.incomeEntries.list.path] });
+      queryClient.invalidateQueries({ queryKey: [ledgerPath(api.incomes.list.path)] });
+      queryClient.invalidateQueries({ queryKey: [ledgerPath(api.incomeEntries.list.path)] });
     },
   });
 }
 
 export function useUpdateIncome() {
+  const ledgerPath = useLedgerPath();
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async ({ id, ...data }: { id: number } & CreateIncomeRequest) => {
-      const url = buildUrl(api.incomes.update.path, { id });
+      const url = buildUrl(ledgerPath(api.incomes.update.path), { id });
       const res = await fetch(url, {
         method: api.incomes.update.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       });
-      if (!res.ok) throw new Error("Failed to update income");
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.message || "Gelir güncellenemedi.");
+      }
       return api.incomes.update.responses[200].parse(await res.json());
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [api.incomes.list.path] });
-      queryClient.invalidateQueries({ queryKey: [api.incomeEntries.list.path] });
-    },
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: [ledgerPath(api.incomes.list.path)] }),
+      queryClient.invalidateQueries({ queryKey: [ledgerPath(api.incomeEntries.list.path)] }),
+    ]),
   });
 }
 
@@ -80,8 +96,9 @@ export function useIncomeEntries(params?: {
   startDate?: string;
   endDate?: string;
 }) {
+  const ledgerPath = useLedgerPath();
   const queryKey = [
-    api.incomeEntries.list.path,
+    ledgerPath(api.incomeEntries.list.path),
     params?.month,
     params?.startDate,
     params?.endDate,
@@ -89,8 +106,8 @@ export function useIncomeEntries(params?: {
 
   return useQuery({
     queryKey,
-    queryFn: async () => {
-      let url = api.incomeEntries.list.path;
+    queryFn: async ({ signal }) => {
+      let url = ledgerPath(api.incomeEntries.list.path);
 
       if (params) {
         const queryParams = new URLSearchParams();
@@ -100,7 +117,7 @@ export function useIncomeEntries(params?: {
         url += `?${queryParams.toString()}`;
       }
 
-      const res = await fetch(url);
+      const res = await fetch(url, { signal });
       if (!res.ok) throw new Error("Failed to fetch income entries");
       return api.incomeEntries.list.responses[200].parse(await res.json());
     },
@@ -108,24 +125,28 @@ export function useIncomeEntries(params?: {
 }
 
 export function useUpdateIncomeEntry() {
+  const ledgerPath = useLedgerPath();
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async (
       { id, ...updates }: { id: number } & UpdateIncomeEntryRequest
     ) => {
-      const url = buildUrl(api.incomeEntries.update.path, { id });
+      const url = buildUrl(ledgerPath(api.incomeEntries.update.path), { id });
       const res = await fetch(url, {
         method: api.incomeEntries.update.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updates),
       });
-      if (!res.ok) throw new Error("Failed to update income entry");
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.message || "Tahsilat durumu güncellenemedi.");
+      }
       return api.incomeEntries.update.responses[200].parse(await res.json());
     },
     onSuccess: () => {
       queryClient.invalidateQueries({
-        queryKey: [api.incomeEntries.list.path],
+        queryKey: [ledgerPath(api.incomeEntries.list.path)],
       });
     },
   });

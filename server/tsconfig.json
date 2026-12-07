@@ -1,20 +1,4 @@
 {
-  "compilerOptions": {
-    "target": "ES2020",
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
-    "rootDir": ".",
-    "outDir": "dist",
-    "esModuleInterop": true,
-    "strict": true,
-    "skipLibCheck": true
-  },
-  "include": ["**/*.ts"],
-  "exclude": [
-    "node_modules",
-    "dist",
-    "../vite.config.ts",
-    "../client",
-    "../shared"
-  ]
+  "extends": "../tsconfig.json",
+  "include": ["./**/*.ts", "../shared/**/*.ts"]
 }

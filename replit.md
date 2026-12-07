@@ -1,8 +1,8 @@
-# FinTracker - Personal Finance Application
+# Uz Finans - Personal Finance Application
 
 ## Overview
 
-FinTracker is a personal finance management application for tracking income, expenses, and bank debts. The application allows users to create recurring financial entries with 24-month planning schedules, manage payment tracking, and view cash balance projections. Built with a React frontend and Express backend, it uses PostgreSQL for data persistence with Drizzle ORM.
+Uz Finans is a personal finance management application for tracking income, expenses, and bank debts. The application allows users to create recurring financial entries with 24-month planning schedules, manage payment tracking, and view cash balance projections. Built with a React frontend and Express backend, it uses PostgreSQL for data persistence with Drizzle ORM.
 
 ## User Preferences
 
@@ -62,4 +62,23 @@ The backend uses a storage abstraction layer (`server/storage.ts`) that implemen
 
 ### Environment Requirements
 - `DATABASE_URL`: PostgreSQL connection string (required)
-- Database migrations managed via `drizzle-kit push`
+- Node.js 20.19+ (20.x) or 22.12+
+- `PORT` defaults to 5000
+
+Run these commands from the repository root. Set `DATABASE_URL` in the root `.env` file or in your shell environment. For a fresh local database, create the empty database in PostgreSQL first.
+
+```sh
+npm ci
+npm run db:push
+npm run dev
+```
+
+Open `http://localhost:5000`. The schema command creates the tables in a fresh database, and the app starts with no sample records.
+
+Run `npm run check` for a TypeScript check. To build and serve the production bundle, run `npm run build` and then `npm start` with the same database settings.
+
+For an existing database, apply `migrations/0001_wallet_bank_payments.sql` before starting the version with bank installments. This adds settlement dates and anchors the existing bank plans. New databases receive the schema through `npm run db:push`.
+
+Apply `migrations/0002_income_end_date.sql` to existing databases before using editable recurring income end dates.
+
+Apply `migrations/0003_expense_end_date.sql` to existing databases before using editable recurring expense end dates.

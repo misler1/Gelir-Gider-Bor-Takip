@@ -1,22 +1,23 @@
 
 import { db } from "./db";
 import { incomes, incomeEntries, expenses, expenseEntries, banks } from "@shared/schema";
+import { isNull } from "drizzle-orm";
 
 async function seed() {
   console.log("Seeding database...");
 
-  // clear existing data
-  await db.delete(incomeEntries);
-  await db.delete(incomes);
-  await db.delete(expenseEntries);
-  await db.delete(expenses);
-  await db.delete(banks);
+  // Reset the main ledger without removing saved scenarios.
+  await db.delete(incomeEntries).where(isNull(incomeEntries.scenarioId));
+  await db.delete(incomes).where(isNull(incomes.scenarioId));
+  await db.delete(expenseEntries).where(isNull(expenseEntries.scenarioId));
+  await db.delete(expenses).where(isNull(expenses.scenarioId));
+  await db.delete(banks).where(isNull(banks.scenarioId));
 
   // 1. Create Income
   const [salary] = await db.insert(incomes).values({
     name: "Monthly Salary",
-    amount: "5000.00",
-    date: new Date(),
+    baseAmount: "5000.00",
+    baseDate: new Date(),
     isRecurring: true,
     frequency: "monthly"
   }).returning();

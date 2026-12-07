@@ -1,19 +1,27 @@
-import { useState } from "react";
 import { Link, useLocation } from "wouter";
+import { useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { MovementLabelFilter } from "@/components/MovementLabelFilter";
+import { bankPaymentAmountPattern } from "@shared/bank-debt";
 import {
-  useExpenseEntries,
   useUpdateExpenseEntry,
   useDeleteExpense,
 } from "@/hooks/use-expenses";
-import { useIncomeEntries } from "@/hooks/use-incomes";
 import { Layout } from "@/components/Layout";
+import { CalendarPeriod } from "@/components/CalendarPeriod";
+import { useDateFilters } from "@/components/DateFilters";
+import { useWallet } from "@/hooks/use-wallet";
+import { usePayBank } from "@/hooks/use-banks";
+import { useToast } from "@/hooks/use-toast";
+import { dateKey, displayDate, formatMoney, movementEditPath, periodLabel, summarizeWallet, todayKey, toCents } from "@/lib/ledger";
 import { StatCard } from "@/components/StatCard";
-import { format } from "date-fns";
 import {
   Plus,
   CreditCard,
   TrendingDown,
-  Calendar,
   Trash2,
   Wallet,
   Edit2,
@@ -29,14 +37,6 @@ import {
 } from "@/components/ui/table";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { useToast } from "@/hooks/use-toast";
-import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -48,89 +48,27 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 
-/* -------------------- AY İSİMLERİ -------------------- */
-const MONTHS = [
-  "Ocak",
-  "Şubat",
-  "Mart",
-  "Nisan",
-  "Mayıs",
-  "Haziran",
-  "Temmuz",
-  "Ağustos",
-  "Eylül",
-  "Ekim",
-  "Kasım",
-  "Aralık",
-];
-
 export default function ExpenseDashboard() {
-  const now = new Date();
-
-  /* -------------------- DEFAULT DÖNEM (HER ZAMAN +1 AY) -------------------- */
-  const getDefaultPeriod = () => {
-    const month = now.getMonth(); // 0-based
-    const year = now.getFullYear();
-
-    if (month === 11) {
-      // Aralık → Ocak
-      return { month: 0, year: year + 1 };
-    }
-
-    return { month: month + 1, year };
-  };
-
-  const defaultPeriod = getDefaultPeriod();
-
-  /* -------------------- STATE -------------------- */
-  const [selectedYear, setSelectedYear] = useState(defaultPeriod.year);
-  const [selectedMonth, setSelectedMonth] = useState(defaultPeriod.month);
-
+  const [label, setLabel] = useState("");
+  const [payment, setPayment] = useState<{ id: number; title: string; estimate: string; early: boolean }>();
+  const [actual, setActual] = useState<string>();
+  const filters = useDateFilters();
+  const period = filters.period("expense");
+  const wallet = useWallet();
+  const { data: allEntries = [], isLoading, isError } = wallet.expenses;
+  const { mutate: updateEntry, isPending: isUpdating } = useUpdateExpenseEntry();
+  const { mutate: deleteExpense } = useDeleteExpense();
+  const { mutate: payBank, isPending: isPaying } = usePayBank();
   const { toast } = useToast();
   const [, setLocation] = useLocation();
 
-  /* -------------------- DATA -------------------- */
-  const { data: allEntries = [], isLoading } = useExpenseEntries();
-  const { mutate: updateEntry } = useUpdateExpenseEntry();
-  const { mutate: deleteExpense } = useDeleteExpense();
-
-  /* -------------------- 6–5 ENDESKLEME FİLTRESİ -------------------- */
-  const entries = allEntries.filter((e) => {
-    if (!e.date) return false;
-
-    const entryDate = new Date(e.date);
-    const indexedDate = new Date(entryDate);
-
-    // Ayın 6'sı ve sonrası → bir sonraki ay
-    if (entryDate.getDate() >= 6) {
-      indexedDate.setMonth(indexedDate.getMonth() + 1);
-    }
-
-    return (
-      indexedDate.getFullYear() === selectedYear &&
-      indexedDate.getMonth() === selectedMonth
-    );
-  });
-
-  /* -------------------- NAKİT HESAPLAMA -------------------- */
-  const monthKey = `${selectedYear}-${String(selectedMonth + 1).padStart(
-    2,
-    "0",
-  )}`;
-
-  const { data: incomeEntries = [] } = useIncomeEntries({ month: monthKey });
-
-  const totalPlanned = entries.reduce((sum, e) => sum + Number(e.amount), 0);
-
-  const paidTotal = entries
-    .filter((e) => e.isPaid)
-    .reduce((sum, e) => sum + Number(e.amount), 0);
-
-  const receivedIncome = incomeEntries
-    .filter((i) => i.isReceived)
-    .reduce((sum, i) => sum + Number(i.amount), 0);
-
-  const cashBalance = receivedIncome - paidTotal;
+  const days = allEntries.map((entry) => dateKey(entry.date));
+  const entries = allEntries.filter((entry, index) => days[index].slice(0, 7) === period && (!label || entry.label === label));
+  const planned = entries.reduce((sum, entry) => sum + toCents(entry.amount), 0);
+  const settled = entries.filter((entry) => entry.isPaid)
+    .reduce((sum, entry) => sum + toCents(entry.amount), 0);
+  const { balance } = summarizeWallet(wallet.movements, todayKey());
+  const balanceText = wallet.isLoading || wallet.isError ? "—" : formatMoney(balance);
 
   /* -------------------- UI -------------------- */
   return (
@@ -138,48 +76,12 @@ export default function ExpenseDashboard() {
       {/* HEADER */}
       <div className="flex flex-col md:flex-row justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold">Expenses Dashboard</h1>
-          <p className="text-muted-foreground">Giderlerinizi yönetin</p>
+          <h1 className="text-3xl font-bold">Gidenler</h1>
         </div>
 
         {/* AY + YIL */}
-        <div className="flex gap-3 items-center">
-          <Select
-            value={String(selectedMonth)}
-            onValueChange={(v) => setSelectedMonth(Number(v))}
-          >
-            <SelectTrigger className="w-[140px]">
-              <Calendar className="w-4 h-4 mr-2" />
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {MONTHS.map((m, i) => (
-                <SelectItem key={i} value={String(i)}>
-                  {m}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Select
-            value={String(selectedYear)}
-            onValueChange={(v) => setSelectedYear(Number(v))}
-          >
-            <SelectTrigger className="w-[120px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {Array.from({ length: 10 }).map((_, i) => {
-                const year = now.getFullYear() + i;
-                return (
-                  <SelectItem key={year} value={String(year)}>
-                    {year}
-                  </SelectItem>
-                );
-              })}
-            </SelectContent>
-          </Select>
-
+        <div className="flex flex-wrap items-center gap-3">
+          <CalendarPeriod period={period} days={days} onChange={(value) => filters.setPeriod("expense", value)} />
           <Link href="/expenses/add">
             <Button className="bg-rose-600 text-white">
               <Plus className="w-4 h-4 mr-2" />
@@ -189,38 +91,25 @@ export default function ExpenseDashboard() {
         </div>
       </div>
 
-      {/* STATS */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-6">
-        <StatCard
-          title="Planlanan"
-          value={`₺${totalPlanned.toLocaleString()}`}
-          icon={TrendingDown}
-          variant="danger"
-        />
-        <StatCard
-          title="Nakit Bakiye"
-          value={`₺${cashBalance.toLocaleString()}`}
-          icon={Wallet}
-          variant={cashBalance >= 0 ? "default" : "danger"}
-        />
-        <StatCard
-          title="Ödenen"
-          value={`₺${paidTotal.toLocaleString()}`}
-          icon={CreditCard}
-          variant="neutral"
-        />
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <StatCard title="Planlanan gider" value={isLoading || isError ? "—" : formatMoney(planned)} icon={TrendingDown} />
+        <StatCard title="Ödenen" value={isLoading || isError ? "—" : formatMoney(settled)} icon={CreditCard} />
+        <Link href="/wallet" className="block rounded-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+          <StatCard title="Cüzdan bakiyesi" value={balanceText} icon={Wallet} variant={balance < 0 ? "danger" : "default"} />
+        </Link>
       </div>
 
       {/* TABLE */}
       <div className="bg-card rounded-2xl border mt-6 overflow-hidden">
-        <div className="p-6 border-b font-semibold">
-          {MONTHS[selectedMonth]} {selectedYear}
+        <div className="flex flex-wrap items-center justify-between gap-2 p-6 border-b font-semibold">
+          {periodLabel(period)}
+          <MovementLabelFilter entries={allEntries} value={label} onChange={setLabel} />
         </div>
 
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Durum</TableHead>
+              <TableHead>Ödendi</TableHead>
               <TableHead>Ad</TableHead>
               <TableHead>Tarih</TableHead>
               <TableHead className="text-right">Tutar</TableHead>
@@ -229,7 +118,9 @@ export default function ExpenseDashboard() {
           </TableHeader>
 
           <TableBody>
-            {isLoading ? (
+            {isError ? (
+              <TableRow><TableCell colSpan={5} className="py-6 text-center">Kayıtlar yüklenemedi.</TableCell></TableRow>
+            ) : isLoading ? (
               <TableRow>
                 <TableCell colSpan={5} className="text-center py-8">
                   Yükleniyor...
@@ -246,26 +137,51 @@ export default function ExpenseDashboard() {
                 <TableRow key={e.id}>
                   <TableCell>
                     <Checkbox
-                      checked={e.isPaid}
-                      onCheckedChange={() =>
-                        updateEntry({ id: e.id, isPaid: !e.isPaid })
-                      }
+                      aria-label={"Ödendi: " + e.expenseName}
+                      checked={e.isPaid ?? false}
+                      disabled={!!e.bankId && (!e.bankMonth || isPaying)}
+                      onCheckedChange={() => {
+                        if (!e.bankId) {
+                          if (e.canEnterActualPayment) {
+                            setActual(undefined);
+                            setPayment({ id: e.id, title: e.expenseName, estimate: e.earlyAmount ?? e.amount, early: !!e.earlyAmount });
+                            return;
+                          }
+                          updateEntry({ id: e.id, isPaid: !e.isPaid });
+                        } else if (e.bankMonth) {
+                          payBank({
+                            id: e.bankId, kind: "installment", month: e.bankMonth,
+                            amount: toCents(e.amount), requestId: crypto.randomUUID(),
+                          }, { onError: (error) => toast({ title: error.message, variant: "destructive" }) });
+                        }
+                      }}
                     />
                   </TableCell>
-                  <TableCell>{e.expenseName}</TableCell>
                   <TableCell>
-                    {format(new Date(e.date), "dd.MM.yyyy")}
+                    {e.expenseName}
+                    {e.label && <Badge variant="secondary" className="ml-2">{e.label}</Badge>}
+                  </TableCell>
+                  <TableCell>
+                    {displayDate(dateKey(e.date))}
                   </TableCell>
                   <TableCell className="text-right">
-                    ₺{Number(e.amount).toLocaleString()}
+                    {formatMoney(toCents(e.amount))}
+                    {e.earlyAmount && (
+                      <p className="text-xs text-muted-foreground">Erken ödeme tahmini {formatMoney(toCents(e.earlyAmount))}</p>
+                    )}
                   </TableCell>
                   <TableCell className="text-right">
+                    {e.bankId ? (
+                      e.bankMonth && <Button asChild size="sm" variant="ghost"><Link href={`/banks/${e.bankId}/plan`}>Banka planı</Link></Button>
+                    ) : (
+                    <>
                     <Button
                       size="icon"
                       variant="ghost"
-                      onClick={() =>
-                        setLocation(`/expenses/add?edit=${e.expenseId}`)
-                      }
+                      aria-label={`Gideri düzenle: ${e.expenseName}`}
+                      onClick={() => {
+                        if (e.expenseId !== null) setLocation(movementEditPath("expense", e.expenseId, e.id));
+                      }}
                     >
                       <Edit2 className="w-4 h-4" />
                     </Button>
@@ -287,13 +203,17 @@ export default function ExpenseDashboard() {
                           <AlertDialogCancel>Vazgeç</AlertDialogCancel>
                           <AlertDialogAction
                             className="bg-red-600"
-                            onClick={() => deleteExpense(e.expenseId)}
+                            onClick={() => {
+                              if (e.expenseId !== null) deleteExpense(e.expenseId);
+                            }}
                           >
                             Sil
                           </AlertDialogAction>
                         </AlertDialogFooter>
                       </AlertDialogContent>
                     </AlertDialog>
+                    </>
+                    )}
                   </TableCell>
                 </TableRow>
               ))
@@ -301,6 +221,35 @@ export default function ExpenseDashboard() {
           </TableBody>
         </Table>
       </div>
+      <Dialog open={!!payment} onOpenChange={(open) => { if (!open && !isUpdating) setPayment(undefined); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{payment?.title}</DialogTitle>
+            <DialogDescription>
+              {payment?.early ? "Bugün için tahmini erken ödeme tutarı gösteriliyor. Bankanın tahsil ettiği tutarı girebilirsin."
+                : "Bankanın tahsil ettiği tutarı kontrol et."}
+            </DialogDescription>
+          </DialogHeader>
+          <form className="space-y-4" onSubmit={(event) => {
+            event.preventDefault();
+            if (!payment || isUpdating || (actual !== undefined && !bankPaymentAmountPattern.test(actual.trim()))) return;
+            updateEntry({ id: payment.id, isPaid: true, actualPayment: actual }, {
+              onSuccess: () => setPayment(undefined),
+              onError: (error) => toast({ title: error.message, variant: "destructive" }),
+            });
+          }}>
+            <div className="space-y-2">
+              <Label htmlFor="actual-payment">Ödenen tutar (₺)</Label>
+              <Input id="actual-payment" inputMode="decimal" value={actual ?? payment?.estimate ?? ""}
+                onChange={(event) => setActual(event.currentTarget.value)} />
+            </div>
+            <DialogFooter>
+              <Button variant="outline" type="button" disabled={isUpdating} onClick={() => setPayment(undefined)}>Vazgeç</Button>
+              <Button disabled={isUpdating || (actual !== undefined && !bankPaymentAmountPattern.test(actual.trim()))}>Ödemeyi kaydet</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </Layout>
   );
 }

@@ -1,5 +1,6 @@
 
 import { z } from 'zod';
+import type { BankPaymentResult, BankProjection } from './bank-debt';
 import { 
   insertIncomeSchema, 
   insertIncomeEntrySchema,
@@ -76,7 +77,9 @@ export const api = {
       method: 'GET' as const,
       path: '/api/income-entries',
       responses: {
-        200: z.array(z.custom<typeof incomeEntries.$inferSelect & { incomeName: string }>()),
+        200: z.array(z.custom<typeof incomeEntries.$inferSelect & {
+          incomeName: string; label: string | null; plannedAmount: string;
+        }>()),
       },
     },
     update: {
@@ -138,7 +141,14 @@ export const api = {
       method: 'GET' as const,
       path: '/api/expense-entries',
       responses: {
-        200: z.array(z.custom<typeof expenseEntries.$inferSelect & { expenseName: string }>()),
+        200: z.array(z.custom<Omit<typeof expenseEntries.$inferSelect, "bankPaymentKey"> & {
+          expenseName: string;
+          bankMonth?: string;
+          label: string | null;
+          plannedAmount: string;
+          earlyAmount: string | null;
+          canEnterActualPayment: boolean;
+        }>()),
       },
     },
     update: {
@@ -152,6 +162,20 @@ export const api = {
     },
   },
   banks: {
+    plan: {
+      method: 'GET' as const,
+      path: '/api/banks/:id/plan',
+      responses: { 200: z.custom<BankProjection>() },
+    },
+    pay: {
+      method: 'POST' as const,
+      path: '/api/banks/:id/payments',
+      input: z.discriminatedUnion('kind', [
+        z.object({ kind: z.literal('installment'), requestId: z.string().uuid(), month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), amount: z.number().int().positive().safe() }),
+        z.object({ kind: z.literal('extra'), requestId: z.string().uuid(), amount: z.string().trim().regex(/^\d{1,12}(?:[.,]\d{1,2})?$/) }),
+      ]),
+      responses: { 201: z.custom<BankPaymentResult>() },
+    },
     list: {
       method: 'GET' as const,
       path: '/api/banks',
@@ -195,25 +219,9 @@ export const api = {
       },
     },
   },
-  bankPayments: {
-    list: {
-      method: 'GET' as const,
-      path: '/api/bank-payments',
-      responses: {
-        200: z.array(z.any()), // Simplified for fix
-      },
-    },
-    update: {
-      method: 'PUT' as const,
-      path: '/api/bank-payments/:id',
-      input: z.object({ isCompleted: z.boolean().optional() }),
-      responses: {
-        200: z.any(),
-        404: errorSchemas.notFound,
-      },
-    },
-  },
 };
+
+export type BankPaymentRequest = z.infer<typeof api.banks.pay.input>;
 
 export function buildUrl(path: string, params?: Record<string, string | number>): string {
   let url = path;

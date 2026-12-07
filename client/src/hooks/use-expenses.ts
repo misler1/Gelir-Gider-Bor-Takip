@@ -1,3 +1,4 @@
+import { useLedgerPath } from "@/lib/scenario";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, buildUrl } from "../shared/routes";
 import type {
@@ -7,10 +8,11 @@ import type {
 
 // === EXPENSES (Master Definitions) ===
 export function useExpenses() {
+  const ledgerPath = useLedgerPath();
   return useQuery({
-    queryKey: [api.expenses.list.path],
-    queryFn: async () => {
-      const res = await fetch(api.expenses.list.path);
+    queryKey: [ledgerPath(api.expenses.list.path)],
+    queryFn: async ({ signal }) => {
+      const res = await fetch(ledgerPath(api.expenses.list.path), { signal });
       if (!res.ok) throw new Error("Failed to fetch expenses");
       return api.expenses.list.responses[200].parse(await res.json());
     },
@@ -18,59 +20,70 @@ export function useExpenses() {
 }
 
 export function useCreateExpense() {
+  const ledgerPath = useLedgerPath();
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async (data: CreateExpenseRequest) => {
-      const res = await fetch(api.expenses.create.path, {
+      const res = await fetch(ledgerPath(api.expenses.create.path), {
         method: api.expenses.create.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       });
-      if (!res.ok) throw new Error("Failed to create expense");
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.message || "Gider kaydedilemedi.");
+      }
       return api.expenses.create.responses[201].parse(await res.json());
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [api.expenses.list.path] });
-      queryClient.invalidateQueries({ queryKey: [api.expenseEntries.list.path] });
+    onSuccess: async () => {
+      const queries = [api.expenses.list.path, api.expenseEntries.list.path]
+        .map((path) => ({ queryKey: [ledgerPath(path)] }));
+      await Promise.all(queries.map((query) => queryClient.cancelQueries(query)));
+      await Promise.all(queries.map((query) => queryClient.invalidateQueries(query)));
     },
   });
 }
 
 export function useDeleteExpense() {
+  const ledgerPath = useLedgerPath();
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async (id: number) => {
-      const url = buildUrl(api.expenses.delete.path, { id });
+      const url = buildUrl(ledgerPath(api.expenses.delete.path), { id });
       const res = await fetch(url, { method: api.expenses.delete.method });
       if (!res.ok) throw new Error("Failed to delete expense");
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [api.expenses.list.path] });
-      queryClient.invalidateQueries({ queryKey: [api.expenseEntries.list.path] });
+      queryClient.invalidateQueries({ queryKey: [ledgerPath(api.expenses.list.path)] });
+      queryClient.invalidateQueries({ queryKey: [ledgerPath(api.expenseEntries.list.path)] });
     },
   });
 }
 
 export function useUpdateExpense() {
+  const ledgerPath = useLedgerPath();
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async ({ id, ...data }: { id: number } & CreateExpenseRequest) => {
-      const url = buildUrl(api.expenses.update.path, { id });
+      const url = buildUrl(ledgerPath(api.expenses.update.path), { id });
       const res = await fetch(url, {
         method: api.expenses.update.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       });
-      if (!res.ok) throw new Error("Failed to update expense");
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.message || "Gider güncellenemedi.");
+      }
       return api.expenses.update.responses[200].parse(await res.json());
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [api.expenses.list.path] });
-      queryClient.invalidateQueries({ queryKey: [api.expenseEntries.list.path] });
-    },
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: [ledgerPath(api.expenses.list.path)] }),
+      queryClient.invalidateQueries({ queryKey: [ledgerPath(api.expenseEntries.list.path)] }),
+    ]),
   });
 }
 
@@ -80,8 +93,9 @@ export function useExpenseEntries(params?: {
   startDate?: string;
   endDate?: string;
 }) {
+  const ledgerPath = useLedgerPath();
   const queryKey = [
-    api.expenseEntries.list.path,
+    ledgerPath(api.expenseEntries.list.path),
     params?.month,
     params?.startDate,
     params?.endDate,
@@ -89,8 +103,8 @@ export function useExpenseEntries(params?: {
 
   return useQuery({
     queryKey,
-    queryFn: async () => {
-      let url = api.expenseEntries.list.path;
+    queryFn: async ({ signal }) => {
+      let url = ledgerPath(api.expenseEntries.list.path);
 
       if (params) {
         const queryParams = new URLSearchParams();
@@ -100,7 +114,7 @@ export function useExpenseEntries(params?: {
         url += `?${queryParams.toString()}`;
       }
 
-      const res = await fetch(url);
+      const res = await fetch(url, { signal });
       if (!res.ok) throw new Error("Failed to fetch expense entries");
       return api.expenseEntries.list.responses[200].parse(await res.json());
     },
@@ -108,25 +122,27 @@ export function useExpenseEntries(params?: {
 }
 
 export function useUpdateExpenseEntry() {
+  const ledgerPath = useLedgerPath();
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async (
       { id, ...updates }: { id: number } & UpdateExpenseEntryRequest
     ) => {
-      const url = buildUrl(api.expenseEntries.update.path, { id });
+      const url = buildUrl(ledgerPath(api.expenseEntries.update.path), { id });
       const res = await fetch(url, {
         method: api.expenseEntries.update.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updates),
       });
-      if (!res.ok) throw new Error("Failed to update expense entry");
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.message || "Ödeme durumu güncellenemedi.");
+      }
       return api.expenseEntries.update.responses[200].parse(await res.json());
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: [api.expenseEntries.list.path],
-      });
-    },
+    onSuccess: () => queryClient.invalidateQueries({
+      queryKey: [ledgerPath(api.expenseEntries.list.path)],
+    }),
   });
 }

@@ -1,26 +1,26 @@
 {
-  "name": "FinTracker - Kişisel Finans Yönetimi",
-  "short_name": "FinTracker",
+  "name": "Uz Finans",
+  "short_name": "Uz Finans",
   "description": "Gelir, gider ve banka borçlarınızı takip edin.",
   "id": "/",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#4f46e5",
+  "theme_color": "#edf5ff",
   "orientation": "portrait",
   "scope": "/",
   "icons": [
     {
-      "src": "/vite.svg",
+      "src": "/uz-finans-192.png?v=10",
       "sizes": "192x192",
-      "type": "image/svg+xml",
+      "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/vite.svg",
+      "src": "/uz-finans-512.png?v=10",
       "sizes": "512x512",
-      "type": "image/svg+xml",
-      "purpose": "maskable"
+      "type": "image/png",
+      "purpose": "any maskable"
     }
   ]
 }

@@ -66,6 +66,10 @@ app.use((req, res, next) => {
 (async () => {
   await registerRoutes(httpServer, app);
 
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ message: "API adresi bulunamadı." });
+  });
+
   /* -------- ERROR HANDLER -------- */
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     const status = err.status || err.statusCode || 500;
@@ -81,12 +85,7 @@ app.use((req, res, next) => {
     await setupVite(httpServer, app);
   }
 
-  /* -------- PORT (REPLIT UYUMLU) -------- */
-  if (!process.env.PORT) {
-    throw new Error("PORT environment variable is not defined");
-  }
-
-  const port = Number(process.env.PORT);
+  const port = Number(process.env.PORT ?? 5000);
 
   httpServer.listen(
     {
