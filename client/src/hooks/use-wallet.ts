@@ -34,7 +34,7 @@ export function useWallet() {
       day: dateKey(entry.date),
       cents: toCents(entry.amount),
       settledDay: entry.isPaid ? settlementDay(entry.settledAt, entry.date, today) : null,
-      detailPath: entry.bankId
+      detailPath: entry.cardId ? `/credit-cards/${entry.cardId}?statement=${entry.cardClosesOn}` : entry.bankId
         ? entry.bankMonth ? `/banks/${entry.bankId}/plan` : undefined
         : entry.expenseId === null ? undefined : movementEditPath("expense", entry.expenseId, entry.id),
     })),

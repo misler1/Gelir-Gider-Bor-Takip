@@ -1,3 +1,4 @@
+import { fetchApp } from "@/lib/queryClient";
 import { useLedgerPath } from "@/lib/scenario";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, buildUrl, type BankPaymentRequest } from "../shared/routes";
@@ -19,8 +20,8 @@ export function useBanks() {
   return useQuery({
     queryKey: [ledgerPath(api.banks.list.path)],
     queryFn: async () => {
-      const res = await fetch(ledgerPath(api.banks.list.path));
-      if (!res.ok) throw new Error("Failed to fetch banks");
+      const res = await fetchApp(ledgerPath(api.banks.list.path));
+      if (!res.ok) throw new Error("Bankalar yüklenemedi.");
       return api.banks.list.responses[200].parse(await res.json());
     },
   });
@@ -32,12 +33,12 @@ export function useCreateBank() {
 
   return useMutation({
     mutationFn: async (data: CreateBankRequest) => {
-      const res = await fetch(ledgerPath(api.banks.create.path), {
+      const res = await fetchApp(ledgerPath(api.banks.create.path), {
         method: api.banks.create.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       });
-      if (!res.ok) throw new Error("Failed to create bank");
+      if (!res.ok) throw new Error("Banka eklenemedi.");
       return api.banks.create.responses[201].parse(await res.json());
     },
     onSuccess: refresh,
@@ -54,12 +55,12 @@ export function useUpdateBank() {
       ...updates
     }: { id: number } & Partial<CreateBankRequest>) => {
       const url = buildUrl(ledgerPath(api.banks.update.path), { id });
-      const res = await fetch(url, {
+      const res = await fetchApp(url, {
         method: api.banks.update.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updates),
       });
-      if (!res.ok) throw new Error("Failed to update bank");
+      if (!res.ok) throw new Error("Banka güncellenemedi.");
       return api.banks.update.responses[200].parse(await res.json());
     },
     onSuccess: refresh,
@@ -73,10 +74,10 @@ export function useDeleteBank() {
   return useMutation({
     mutationFn: async (id: number) => {
       const url = buildUrl(ledgerPath(api.banks.delete.path), { id });
-      const res = await fetch(url, {
+      const res = await fetchApp(url, {
         method: api.banks.delete.method,
       });
-      if (!res.ok) throw new Error("Failed to delete bank");
+      if (!res.ok) throw new Error("Banka silinemedi.");
     },
     onSuccess: refresh,
   });
@@ -88,7 +89,7 @@ export function useBankPlan(bankId: number) {
     queryKey: [ledgerPath(api.banks.list.path), bankId, "plan"],
     enabled: Number.isSafeInteger(bankId) && bankId > 0,
     queryFn: async () => {
-      const response = await fetch(buildUrl(ledgerPath(api.banks.plan.path), { id: bankId }));
+      const response = await fetchApp(buildUrl(ledgerPath(api.banks.plan.path), { id: bankId }));
       if (!response.ok) throw new Error("Ödeme planı yüklenemedi.");
       return api.banks.plan.responses[200].parse(await response.json());
     },
@@ -100,7 +101,7 @@ export function usePayBank() {
   const refresh = useRefreshBankData();
   return useMutation({
     mutationFn: async ({ id, ...input }: BankPaymentRequest & { id: number }) => {
-      const response = await fetch(buildUrl(ledgerPath(api.banks.pay.path), { id }), {
+      const response = await fetchApp(buildUrl(ledgerPath(api.banks.pay.path), { id }), {
         method: api.banks.pay.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),

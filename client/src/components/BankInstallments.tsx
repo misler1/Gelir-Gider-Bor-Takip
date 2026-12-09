@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { AlertTriangle, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -58,7 +58,7 @@ export function BankInstallments({ projection, overrides, pending = false, isDra
       </header>
       {isDraft && (
         <p className="px-4 pt-3 text-sm text-muted-foreground">
-          Taksit değişiklikleri bankayı kaydettiğinde Gidenler ve Beklenen ekranlarına yansır.
+          Taksit değişiklikleri bankayı kaydettiğinde Gidenler ve Gelecek Dönemler ekranlarına yansır.
         </p>
       )}
       {projection.hasRemainder && (
@@ -88,50 +88,20 @@ export function BankInstallments({ projection, overrides, pending = false, isDra
             const value = overrides[row.month];
             const override = value === undefined ? undefined : paymentOverride(value);
             return (
-              <TableRow key={row.month}>
-                <TableCell className="whitespace-nowrap">{index + 1}. ay</TableCell>
-                <TableCell className="whitespace-nowrap">{displayDate(row.day)}</TableCell>
-                {[row.startingDebt, row.interest, row.bsmv, row.kkdf].map((amount, column) => (
-                  <TableCell key={column} className="whitespace-nowrap text-right tabular-nums">{formatMoney(amount)}</TableCell>
-                ))}
-                <TableCell className="text-right">
-                  {edit?.month === row.month ? (
-                    <form onSubmit={submit} className="mx-auto grid min-w-48 gap-2 text-left">
-                      <Input
-                        aria-label="Taksit tutarı"
-                        inputMode="decimal"
-                        autoFocus
-                        disabled={pending}
-                        className="h-8"
-                        value={edit.amount}
-                        onChange={(event) => setEdit({ ...edit, amount: event.target.value })}
-                      />
-                      <select
-                        aria-label="Ödemenin uygulanacağı aylar"
-                        value={edit.scope}
-                        disabled={pending}
-                        onChange={(event) => setEdit({ ...edit, scope: event.target.value === "following" ? "following" : "month" })}
-                        className="h-8 rounded-md border bg-background px-2 text-sm"
-                      >
-                        <option value="month">Yalnızca bu ay</option>
-                        <option value="following">Bu ay ve sonraki aylar</option>
-                      </select>
-                      <div className="flex gap-1">
-                        <Button size="sm" type="submit" disabled={pending}>{isDraft ? "Uygula" : "Kaydet"}</Button>
-                        <Button size="sm" variant="ghost" type="button" disabled={pending} onClick={() => setEdit(null)}>İptal</Button>
-                      </div>
-                      {override && (
-                        <Button size="sm" variant="ghost" type="button" disabled={pending} onClick={() => void apply(null)}>
-                          Değişikliği kaldır
-                        </Button>
-                      )}
-                    </form>
-                  ) : (
+              <Fragment key={row.month}>
+                <TableRow tone="expense" record>
+                  <TableCell className="whitespace-nowrap">{index + 1}. ay</TableCell>
+                  <TableCell className="whitespace-nowrap">{displayDate(row.day)}</TableCell>
+                  {[row.startingDebt, row.interest, row.bsmv, row.kkdf].map((amount, column) => (
+                    <TableCell key={column} className="whitespace-nowrap text-right tabular-nums">{formatMoney(amount)}</TableCell>
+                  ))}
+                  <TableCell className="text-right">
                     <div className="flex flex-col items-end whitespace-nowrap">
                       <Button
                         variant="ghost"
                         size="sm"
-                        disabled={pending}
+                        className="min-h-7"
+                        disabled={pending || edit?.month === row.month}
                         aria-label={`${displayDate(row.day)} taksit tutarını düzenle`}
                         onClick={() => setEdit({
                           month: row.month,
@@ -147,19 +117,57 @@ export function BankInstallments({ projection, overrides, pending = false, isDra
                         </span>
                       )}
                     </div>
-                  )}
-                </TableCell>
-                <TableCell className="whitespace-nowrap text-right tabular-nums">{formatMoney(row.remainingDebt)}</TableCell>
-                {onPay && (
-                  <TableCell className="text-right">
-                    {row.payment > 0 && (
-                      <Button variant="outline" size="sm" disabled={pending || !!edit} onClick={() => onPay(row)}>
-                        Ödemeyi kaydet
-                      </Button>
-                    )}
                   </TableCell>
+                  <TableCell className="whitespace-nowrap text-right tabular-nums">{formatMoney(row.remainingDebt)}</TableCell>
+                  {onPay && (
+                    <TableCell className="text-right">
+                      {row.payment > 0 && (
+                        <Button variant="outline" size="sm" disabled={pending || !!edit} onClick={() => onPay(row)}>
+                          Ödemeyi kaydet
+                        </Button>
+                      )}
+                    </TableCell>
+                  )}
+                </TableRow>
+                {edit?.month === row.month && (
+                  <TableRow className="bg-muted/30">
+                    <TableCell colSpan={6} />
+                    <TableCell>
+                      <form onSubmit={submit} className="mx-auto grid min-w-48 gap-2 text-left">
+                        <Input
+                          aria-label="Taksit tutarı"
+                          inputMode="decimal"
+                          autoFocus
+                          disabled={pending}
+                          className="h-8"
+                          value={edit.amount}
+                          onChange={(event) => setEdit({ ...edit, amount: event.target.value })}
+                        />
+                        <select
+                          aria-label="Ödemenin uygulanacağı aylar"
+                          value={edit.scope}
+                          disabled={pending}
+                          onChange={(event) => setEdit({ ...edit, scope: event.target.value === "following" ? "following" : "month" })}
+                          className="h-8 rounded-md border bg-background px-2 text-sm"
+                        >
+                          <option value="month">Yalnızca bu ay</option>
+                          <option value="following">Bu ay ve sonraki aylar</option>
+                        </select>
+                        <div className="flex gap-1">
+                          <Button size="sm" type="submit" disabled={pending}>{isDraft ? "Uygula" : "Kaydet"}</Button>
+                          <Button size="sm" variant="ghost" type="button" disabled={pending} onClick={() => setEdit(null)}>Vazgeç</Button>
+                        </div>
+                        {override && (
+                          <Button size="sm" variant="ghost" type="button" disabled={pending} onClick={() => void apply(null)}>
+                            Değişikliği kaldır
+                          </Button>
+                        )}
+                      </form>
+                    </TableCell>
+                    <TableCell colSpan={onPay ? 2 : 1} />
+                  </TableRow>
                 )}
-              </TableRow>
+              </Fragment>
             );
           })}
         </TableBody>

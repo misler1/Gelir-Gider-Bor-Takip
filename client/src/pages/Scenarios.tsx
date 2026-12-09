@@ -1,3 +1,4 @@
+import { fetchApp } from "@/lib/queryClient";
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Wallet, FilePlus2 } from "lucide-react";
@@ -6,6 +7,7 @@ import { Layout } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { recordRowHeight } from "@/components/ui/table";
 import { readScenarioResponse, scenariosPath, type Scenario } from "@/lib/scenario";
 
 const startOptions = [
@@ -20,11 +22,11 @@ export default function Scenarios() {
   const queryClient = useQueryClient();
   const { data: scenarios = [], isPending, error, refetch } = useQuery({
     queryKey: [scenariosPath],
-    queryFn: async () => readScenarioResponse<Scenario[]>(await fetch(scenariosPath), "Senaryolar yüklenemedi."),
+    queryFn: async () => readScenarioResponse<Scenario[]>(await fetchApp(scenariosPath), "Senaryolar yüklenemedi."),
   });
   const create = useMutation({
     mutationFn: async (input: Pick<Scenario, "name" | "start">): Promise<Scenario> => {
-      const response = await fetch(scenariosPath, {
+      const response = await fetchApp(scenariosPath, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
@@ -73,9 +75,16 @@ export default function Scenarios() {
                 onChange={(event) => { setName(event.currentTarget.value); create.reset(); }}
               />
               {create.isError && <p role="alert" className="text-sm text-destructive">{create.error.message}</p>}
-              <Button type="submit" disabled={!name.trim() || create.isPending}>
-                {create.isPending ? "Oluşturuluyor…" : "Senaryoyu oluştur"}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" disabled={create.isPending} onClick={() => {
+                  setStart(undefined);
+                  setName("");
+                  create.reset();
+                }}>Vazgeç</Button>
+                <Button type="submit" disabled={!name.trim() || create.isPending}>
+                  {create.isPending ? "Oluşturuluyor…" : "Senaryoyu oluştur"}
+                </Button>
+              </div>
             </div>
           )}
         </form>
@@ -94,9 +103,10 @@ export default function Scenarios() {
           )}
           <ul className="divide-y">
             {scenarios.map((scenario) => (
-              <li key={scenario.id}>
-                <Link href={`/scenarios/${scenario.id}/wallet`} className="flex items-center justify-between gap-3 rounded-md p-3 hover:bg-muted">
-                  <span className="min-w-0 break-words font-medium">{scenario.name}</span>
+              <li key={scenario.id} className={recordRowHeight}>
+                <Link href={`/scenarios/${scenario.id}/wallet`}
+                  className="flex h-full items-center justify-between gap-3 rounded-md px-3 hover:bg-muted">
+                  <span className="min-w-0 truncate font-medium" title={scenario.name}>{scenario.name}</span>
                   <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                 </Link>
               </li>

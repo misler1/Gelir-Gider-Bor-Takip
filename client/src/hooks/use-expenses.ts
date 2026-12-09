@@ -1,3 +1,4 @@
+import { fetchApp } from "@/lib/queryClient";
 import { useLedgerPath } from "@/lib/scenario";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, buildUrl } from "../shared/routes";
@@ -12,8 +13,8 @@ export function useExpenses() {
   return useQuery({
     queryKey: [ledgerPath(api.expenses.list.path)],
     queryFn: async ({ signal }) => {
-      const res = await fetch(ledgerPath(api.expenses.list.path), { signal });
-      if (!res.ok) throw new Error("Failed to fetch expenses");
+      const res = await fetchApp(ledgerPath(api.expenses.list.path), { signal });
+      if (!res.ok) throw new Error("Giderler yüklenemedi.");
       return api.expenses.list.responses[200].parse(await res.json());
     },
   });
@@ -25,7 +26,7 @@ export function useCreateExpense() {
 
   return useMutation({
     mutationFn: async (data: CreateExpenseRequest) => {
-      const res = await fetch(ledgerPath(api.expenses.create.path), {
+      const res = await fetchApp(ledgerPath(api.expenses.create.path), {
         method: api.expenses.create.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
@@ -52,8 +53,8 @@ export function useDeleteExpense() {
   return useMutation({
     mutationFn: async (id: number) => {
       const url = buildUrl(ledgerPath(api.expenses.delete.path), { id });
-      const res = await fetch(url, { method: api.expenses.delete.method });
-      if (!res.ok) throw new Error("Failed to delete expense");
+      const res = await fetchApp(url, { method: api.expenses.delete.method });
+      if (!res.ok) throw new Error("Gider silinemedi.");
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [ledgerPath(api.expenses.list.path)] });
@@ -69,7 +70,7 @@ export function useUpdateExpense() {
   return useMutation({
     mutationFn: async ({ id, ...data }: { id: number } & CreateExpenseRequest) => {
       const url = buildUrl(ledgerPath(api.expenses.update.path), { id });
-      const res = await fetch(url, {
+      const res = await fetchApp(url, {
         method: api.expenses.update.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
@@ -114,8 +115,8 @@ export function useExpenseEntries(params?: {
         url += `?${queryParams.toString()}`;
       }
 
-      const res = await fetch(url, { signal });
-      if (!res.ok) throw new Error("Failed to fetch expense entries");
+      const res = await fetchApp(url, { signal });
+      if (!res.ok) throw new Error("Gider hareketleri yüklenemedi.");
       return api.expenseEntries.list.responses[200].parse(await res.json());
     },
   });
@@ -130,7 +131,7 @@ export function useUpdateExpenseEntry() {
       { id, ...updates }: { id: number } & UpdateExpenseEntryRequest
     ) => {
       const url = buildUrl(ledgerPath(api.expenseEntries.update.path), { id });
-      const res = await fetch(url, {
+      const res = await fetchApp(url, {
         method: api.expenseEntries.update.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updates),

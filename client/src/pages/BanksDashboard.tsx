@@ -91,7 +91,7 @@ export default function BanksDashboard() {
     <Layout>
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
         <div>
-          <h1 className="text-3xl font-bold font-display text-foreground">Bankalar & Borçlar</h1>
+          <h1 className="text-3xl font-bold font-display text-foreground">Bankalar ve borçlar</h1>
           <p className="text-muted-foreground mt-1">Kredi kartları, krediler ve ödemeleri yönetin.</p>
         </div>
         
@@ -178,7 +178,7 @@ export default function BanksDashboard() {
                 </div>
               </div>
               <DialogFooter>
-                <Button variant="outline" onClick={() => setIsExtraPaymentOpen(false)}>İptal</Button>
+                <Button type="button" variant="outline" disabled={isPaying} onClick={() => setIsExtraPaymentOpen(false)}>Vazgeç</Button>
                 <Button onClick={handleExtraPayment} disabled={isPaying || !selectedBankId || decimal(extraPaymentAmount) <= 0} className="bg-indigo-600">Ödemeyi Kaydet</Button>
               </DialogFooter>
             </DialogContent>
@@ -223,7 +223,7 @@ export default function BanksDashboard() {
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <p className="text-xs text-muted-foreground">Faiz Oranı</p>
-                    <p className="font-medium">{bank.interestRate}% <span className="text-[10px] text-muted-foreground">({bank.interestType})</span></p>
+                    <p className="font-medium">%{bank.interestRate.replace(".", ",")} <span className="text-[10px] text-muted-foreground">({bank.interestType === "Daily" ? "Günlük" : "Aylık"})</span></p>
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Asgari Ödeme</p>
@@ -246,7 +246,7 @@ export default function BanksDashboard() {
                    </Button>
                    <AlertDialog>
                     <AlertDialogTrigger asChild>
-                      <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-red-600">
+                      <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-red-600" aria-label={`Banka borcunu sil: ${bank.name}`}>
                         <Trash2 className="w-4 h-4" />
                       </Button>
                     </AlertDialogTrigger>
@@ -256,7 +256,7 @@ export default function BanksDashboard() {
                         <AlertDialogDescription>Bankanın planlanan taksitleri kaldırılır. Kaydedilen ödemeler gider geçmişinde kalır.</AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter>
-                        <AlertDialogCancel>İptal</AlertDialogCancel>
+                        <AlertDialogCancel>Vazgeç</AlertDialogCancel>
                         <AlertDialogAction onClick={() => handleDelete(bank.id)} className="bg-red-600">Sil</AlertDialogAction>
                       </AlertDialogFooter>
                     </AlertDialogContent>

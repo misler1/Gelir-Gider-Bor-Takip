@@ -4,6 +4,7 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
+    "predev": "tsx script/start-local-postgres.ts",
     "dev": "tsx watch server/index.ts",
     "check": "tsc --noEmit",
     "build": "npm run check && tsx script/build.ts",

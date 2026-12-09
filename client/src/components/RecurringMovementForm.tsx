@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { Fragment, useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import { Layout } from "@/components/Layout";
 import { useDateFilters } from "@/components/DateFilters";
@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { TableRow } from "@/components/ui/table";
 import { Loader2, Save, ArrowLeft } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { dateKey, displayDate, todayKey } from "@/lib/ledger";
@@ -15,6 +16,8 @@ import { buildSchedule, isScheduleDate, scheduleDateBounds, type ScheduleFrequen
 import { expenseRulesSchema, incomeRulesSchema, plannedMovementAmount } from "@shared/movement-rules";
 import { formatMoney, toCents } from "@/lib/ledger";
 import { MovementSettings, type MovementRules, type SalaryOption } from "@/components/MovementSettings";
+import { CardPurchaseDialog } from "@/components/CardPurchases";
+import { creditCardLabel } from "@shared/credit-cards";
 
 export interface SavedMovementPlan {
   name: string;
@@ -73,6 +76,8 @@ export function RecurringMovementForm({ kind, editId, source, isPending, labels,
   const [frequency, setFrequency] = useState<ScheduleFrequency>("monthly");
   const [endDate, setEndDate] = useState<string>("");
   const [amountEdit, setAmountEdit] = useState<{ index: number; value: string } | null>(null);
+  const [cardPurchaseOpen, setCardPurchaseOpen] = useState(false);
+  const isCardPurchase = !income && !editId && label.trim().toLocaleLowerCase("tr") === creditCardLabel.toLocaleLowerCase("tr");
 
   // Generated Schedule State
   const [schedule, setSchedule] = useState<ScheduleEntry[]>([]);
@@ -157,6 +162,10 @@ export function RecurringMovementForm({ kind, editId, source, isPending, labels,
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isCardPurchase) {
+      setCardPurchaseOpen(true);
+      return;
+    }
     if (amountEdit) return;
     if (!name.trim() || !amount || invalidDates || !schedule.length || schedule.some((item) => !item.amount) || !entryExists) {
       toast({ title: `${title} tutarını ve plan tarihlerini kontrol et.`, variant: "destructive" });
@@ -164,15 +173,28 @@ export function RecurringMovementForm({ kind, editId, source, isPending, labels,
     }
 
     const singleEntry = !isRecurring && schedule.length === 1 ? schedule[0] : undefined;
-    const parsing = income ? incomeRulesSchema.safeParse(rules) : expenseRulesSchema.safeParse(rules);
+    let savedRules = rules;
+    if (income && rules.advanceFor !== undefined) {
+      const advanceFor = rules.advanceFor || (salaries.length === 1 ? salaries[0].id : 0);
+      if (!salaries.some((salary) => salary.id === advanceFor)) {
+        toast({
+          title: salaries.length ? "Avansın bağlı olduğu maaşı seçin." : "Önce Maaş etiketiyle bir gelir kaydedin.",
+          variant: "destructive",
+        });
+        return;
+      }
+      savedRules = { ...rules, advanceFor };
+    }
+
+    const parsing = income ? incomeRulesSchema.safeParse(savedRules) : expenseRulesSchema.safeParse(savedRules);
     if (!parsing.success || (rules.credit && rules.credit.from >= schedule[0].date)) {
       toast({
-        title: rules.advanceFor === 0 ? "Avansın bağlı olduğu maaşı seçin." : "Etiket kuralındaki tarih ve tutarları kontrol edin.",
+        title: "Etiket kuralındaki tarih ve tutarları kontrol edin.",
         variant: "destructive",
       });
       return;
     }
-    const activeRules = rules.annual || rules.adjustment || rules.salary || rules.advanceFor || rules.credit;
+    const activeRules = savedRules.annual || savedRules.adjustment || savedRules.salary || savedRules.advanceFor || savedRules.credit;
     const payload: MovementPlanDraft = {
       name,
       label: label.trim() || null,
@@ -257,7 +279,7 @@ export function RecurringMovementForm({ kind, editId, source, isPending, labels,
                   )}
                 </div>
 
-                <div className="flex items-center justify-between py-2 border-t border-border mt-4">
+                {!isCardPurchase && <div className="flex items-center justify-between py-2 border-t border-border mt-4">
                   <Label htmlFor="recurring" className="cursor-pointer">Tekrarlayan {noun}</Label>
                   <Switch
                     id="recurring"
@@ -268,9 +290,9 @@ export function RecurringMovementForm({ kind, editId, source, isPending, labels,
                       refreshSchedule({ frequency: checked ? frequency : null }, checked);
                     }}
                   />
-                </div>
+                </div>}
 
-                {isRecurring && (
+                {!isCardPurchase && isRecurring && (
                   <div className="space-y-2 animate-in slide-in-from-top-2 fade-in">
                     <Label>Tekrar sıklığı</Label>
                     <Select value={frequency} onValueChange={(value: ScheduleFrequency) => {
@@ -289,7 +311,7 @@ export function RecurringMovementForm({ kind, editId, source, isPending, labels,
                   </div>
                 )}
 
-                {isRecurring && (
+                {!isCardPurchase && isRecurring && (
                   <div className="space-y-2 animate-in slide-in-from-top-2 fade-in">
                     {selectedEntry && (
                       <div className="space-y-2">
@@ -332,15 +354,21 @@ export function RecurringMovementForm({ kind, editId, source, isPending, labels,
                   <p className="text-sm text-destructive" role="status">Geçerli bir tarih gir. Plan bitişi başlangıçtan önce olamaz.</p>
                 )}
 
+              </fieldset>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button type="button" variant="outline" disabled={isPending} onClick={() => setLocation(dashboard)}>
+                  Vazgeç
+                </Button>
                 <Button
+                  type="button"
                   onClick={handleSubmit}
-                  disabled={isPending || (!!editId && !source) || !entryExists}
-                  className={`w-full mt-4 text-white ${income ? "bg-emerald-600 hover:bg-emerald-700" : "bg-rose-600 hover:bg-rose-700"}`}
+                  disabled={isPending || amountEdit !== null || (!!editId && !source) || !entryExists}
+                  className={`flex-1 text-white ${income ? "bg-emerald-600 hover:bg-emerald-700" : "bg-rose-600 hover:bg-rose-700"}`}
                 >
                   {isPending ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Save className="w-4 h-4 mr-2" />}
-                  {income ? "Save Income" : "Save Expense"}
+                  {isCardPurchase ? "Kart harcaması ekle" : income ? "Geliri kaydet" : "Gideri kaydet"}
                 </Button>
-              </fieldset>
+              </div>
             </CardContent>
           </Card>
         </div>
@@ -349,15 +377,17 @@ export function RecurringMovementForm({ kind, editId, source, isPending, labels,
         <div className="lg:col-span-2">
           <Card className="border-border/50 shadow-sm h-full">
             <CardHeader>
-              <CardTitle>{title} takvimi</CardTitle>
+              <CardTitle>{isCardPurchase ? "Kart ekstresi" : `${title} takvimi`}</CardTitle>
             </CardHeader>
             <CardContent>
-              {schedule.length === 0 ? (
+              {isCardPurchase ? (
+                <p className="text-sm text-muted-foreground">Kartını seçtiğinde harcamanın hangi ekstreye ekleneceğini göreceksin.</p>
+              ) : schedule.length === 0 ? (
                 <div className="text-center py-12 text-muted-foreground border-2 border-dashed border-border/50 rounded-xl">
                   Takvimi oluşturmak için tarih ve tutar gir.
                 </div>
               ) : (
-                <div className="border rounded-xl overflow-hidden max-h-[600px] overflow-y-auto custom-scrollbar">
+                <div className="border rounded-xl max-h-[600px] overflow-auto custom-scrollbar">
                   <table className="w-full text-sm">
                     <thead className="bg-muted/50 sticky top-0 z-10">
                       <tr>
@@ -368,52 +398,58 @@ export function RecurringMovementForm({ kind, editId, source, isPending, labels,
                     </thead>
                     <tbody className="divide-y divide-border">
                       {schedule.map((entry, idx) => (
-                        <tr key={idx} className="hover:bg-muted/30 transition-colors">
-                          <td className="px-4 py-3 text-muted-foreground w-12">{idx + 1}</td>
-                          <td className="px-4 py-2">
-                            <Input
-                              type="date"
-                              {...scheduleDateBounds}
-                              aria-invalid={!isScheduleDate(entry.date)}
-                              value={entry.date}
-                              disabled={isPending || amountEdit !== null}
-                              onChange={(e) => handleScheduleChange(idx, "date", e.target.value)}
-                              className="h-8 w-full bg-transparent border-transparent hover:border-input focus:border-input transition-all"
-                            />
-                          </td>
-                          <td className="px-4 py-2">
-                            <Input
-                              aria-label={isScheduleDate(entry.date) ? `${displayDate(entry.date)} tutarı` : "Tutar"}
-                              type="number"
-                              disabled={isPending || (amountEdit !== null && amountEdit.index !== idx)}
-                              value={amountEdit?.index === idx ? amountEdit.value : entry.amount}
-                              onChange={(event) => {
-                                const value = event.currentTarget.value;
-                                if (isRecurring) setAmountEdit(value === entry.amount ? null : { index: idx, value });
-                                else handleScheduleChange(idx, "amount", value);
-                              }}
-                              className="h-8 w-full text-right bg-transparent border-transparent hover:border-input focus:border-input transition-all font-mono"
-                            />
-                            {!entry.settled && (rules.annual || rules.adjustment) && isScheduleDate(entry.date) && (
-                              <p className="text-right text-xs text-muted-foreground">
-                                Kuralla {formatMoney(toCents(plannedMovementAmount(entry.amount, entry.date, rules)))}
-                              </p>
-                            )}
-                            {amountEdit?.index === idx && (
-                              <div className="mt-2 flex flex-wrap justify-end gap-1.5">
-                                <Button type="button" variant="outline" size="sm" onClick={() => applyAmount("single")}>
-                                  {frequency === "monthly" ? "Sadece bu ay" : "Sadece bu kayıt"}
-                                </Button>
-                                <Button type="button" variant="outline" size="sm" onClick={() => applyAmount("following")}>
-                                  {frequency === "monthly" ? "Bu ay ve sonrası" : "Bu ve sonraki kayıtlar"}
-                                </Button>
-                                <Button type="button" variant="ghost" size="sm" onClick={() => setAmountEdit(null)}>
-                                  İptal
-                                </Button>
-                              </div>
-                            )}
-                          </td>
-                        </tr>
+                        <Fragment key={idx}>
+                          <TableRow record>
+                            <td className="px-4 text-muted-foreground w-12">{idx + 1}</td>
+                            <td className="px-4">
+                              <Input
+                                type="date"
+                                {...scheduleDateBounds}
+                                aria-invalid={!isScheduleDate(entry.date)}
+                                value={entry.date}
+                                disabled={isPending || amountEdit !== null}
+                                onChange={(e) => handleScheduleChange(idx, "date", e.target.value)}
+                                className="h-8 w-full bg-transparent border-transparent hover:border-input focus:border-input transition-all"
+                              />
+                            </td>
+                            <td className="px-4">
+                              <Input
+                                aria-label={isScheduleDate(entry.date) ? `${displayDate(entry.date)} tutarı` : "Tutar"}
+                                type="number"
+                                disabled={isPending || (amountEdit !== null && amountEdit.index !== idx)}
+                                value={amountEdit?.index === idx ? amountEdit.value : entry.amount}
+                                onChange={(event) => {
+                                  const value = event.currentTarget.value;
+                                  if (isRecurring) setAmountEdit(value === entry.amount ? null : { index: idx, value });
+                                  else handleScheduleChange(idx, "amount", value);
+                                }}
+                                className="h-8 w-full text-right bg-transparent border-transparent hover:border-input focus:border-input transition-all font-mono"
+                              />
+                              {!entry.settled && (rules.annual || rules.adjustment) && isScheduleDate(entry.date) && (
+                                <p className="text-right text-xs leading-tight text-muted-foreground">
+                                  Kuralla {formatMoney(toCents(plannedMovementAmount(entry.amount, entry.date, rules)))}
+                                </p>
+                              )}
+                            </td>
+                          </TableRow>
+                          {amountEdit?.index === idx && (
+                            <TableRow className="bg-muted/30">
+                              <td colSpan={3} className="px-4 py-2">
+                                <div className="flex flex-wrap justify-end gap-1.5">
+                                  <Button type="button" variant="outline" size="sm" onClick={() => applyAmount("single")}>
+                                    {frequency === "monthly" ? "Sadece bu ay" : "Sadece bu kayıt"}
+                                  </Button>
+                                  <Button type="button" variant="outline" size="sm" onClick={() => applyAmount("following")}>
+                                    {frequency === "monthly" ? "Bu ay ve sonrası" : "Bu ve sonraki kayıtlar"}
+                                  </Button>
+                                  <Button type="button" variant="ghost" size="sm" onClick={() => setAmountEdit(null)}>
+                                    Vazgeç
+                                  </Button>
+                                </div>
+                              </td>
+                            </TableRow>
+                          )}
+                        </Fragment>
                       ))}
                     </tbody>
                   </table>
@@ -423,6 +459,8 @@ export function RecurringMovementForm({ kind, editId, source, isPending, labels,
           </Card>
         </div>
       </div>
+      {cardPurchaseOpen && <CardPurchaseDialog initial={{ name, amount, day: date }}
+        onClose={() => setCardPurchaseOpen(false)} onSaved={() => setLocation(dashboard)} />}
     </Layout>
   );
 }

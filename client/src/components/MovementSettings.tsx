@@ -5,6 +5,12 @@ import { movementLabels, type ExpenseRules, type IncomeRules } from "@shared/mov
 export type MovementRules = IncomeRules & ExpenseRules;
 export type SalaryOption = { id: number; name: string };
 
+function salaryRole(label: string) {
+  const normalized = label.trim().toLocaleLowerCase("tr");
+  if (normalized === "maaş") return "salary";
+  if (normalized === "maaş avansı") return "advance";
+}
+
 export function MovementSettings({ kind, label, rules, labels, salaries, date, onLabel, onRules }: {
   kind: "income" | "expense";
   label: string;
@@ -16,41 +22,36 @@ export function MovementSettings({ kind, label, rules, labels, salaries, date, o
   onRules: (value: MovementRules) => void;
 }) {
   const income = kind === "income";
-  const mode = rules.advanceFor !== undefined ? "advance" : rules.salary ? "salary" : "none";
+  const isAdvance = income && rules.advanceFor !== undefined;
   const options = [...new Set([...movementLabels[kind], ...labels])].sort((a, b) => a.localeCompare(b, "tr"));
+
+  function changeLabel(value: string) {
+    onLabel(value);
+    if (!income) return;
+
+    const role = salaryRole(value);
+    const { annual, adjustment } = rules;
+    if (role === "advance" && !isAdvance) {
+      onRules({ advanceFor: 0 });
+    } else if (role === "salary" && !rules.salary) {
+      onRules({ annual, adjustment, salary: true });
+    } else if (!role && salaryRole(label)) {
+      onRules({ annual, adjustment });
+    }
+  }
+
   return (
     <div className="space-y-4 border-t pt-4">
       <div className="space-y-2">
         <Label htmlFor="movement-label">Etiket</Label>
         <Input id="movement-label" value={label} maxLength={60} list="movement-labels" placeholder="Etiket seç veya yeni bir etiket yaz"
-          onChange={(event) => {
-            const value = event.currentTarget.value;
-            onLabel(value);
-            if (income && mode !== "salary" && value === "Maaş") onRules({ annual: rules.annual, adjustment: rules.adjustment, salary: true });
-            if (income && mode !== "advance" && value === "Maaş Avansı") {
-              onRules({ advanceFor: salaries.length === 1 ? salaries[0].id : 0 });
-            }
-          }}
+          onChange={(event) => changeLabel(event.currentTarget.value)}
         />
         <datalist id="movement-labels">{options.map((option) => <option key={option} value={option} />)}</datalist>
       </div>
-      {income && (
+      {isAdvance && (
         <div className="space-y-2">
-          <Label htmlFor="salary-mode">Maaş ve avans işlemi</Label>
-          <select id="salary-mode" value={mode} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-            onChange={(event) => {
-              switch (event.currentTarget.value) {
-                case "advance": onRules({ advanceFor: salaries.length === 1 ? salaries[0].id : 0 }); break;
-                case "salary": onRules({ annual: rules.annual, adjustment: rules.adjustment, salary: true }); break;
-                default: onRules({ annual: rules.annual, adjustment: rules.adjustment });
-              }
-            }}
-          >
-            <option value="none">Yok</option>
-            <option value="salary">Maaş</option>
-            <option value="advance">Maaş avansı</option>
-          </select>
-          {mode === "advance" && (
+          {salaries.length > 1 && (
             <>
               <Label htmlFor="advance-for">Avansın bağlı olduğu maaş</Label>
               <select id="advance-for" value={rules.advanceFor} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
@@ -59,14 +60,16 @@ export function MovementSettings({ kind, label, rules, labels, salaries, date, o
                 <option value={0}>Maaş seçin</option>
                 {salaries.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
               </select>
-              <p className="text-xs text-muted-foreground">
-                {salaries.length ? "Avans, sonraki aydan başlayarak maaş planını azaltır. Maaş tahsilatına yalnızca alınan avans yansır." : "Önce maaş kuralıyla bir gelir kaydedin."}
-              </p>
             </>
           )}
+          <p className="text-xs text-muted-foreground">
+            {salaries.length === 0 && "Önce Maaş etiketiyle bir gelir kaydedin."}
+            {salaries.length === 1 && `Avans, ${salaries[0].name} kaydına bağlanır.`}
+            {salaries.length > 1 && "Avans, seçtiğiniz maaşın planını sonraki aydan başlayarak azaltır."}
+          </p>
         </div>
       )}
-      {mode !== "advance" && (
+      {!isAdvance && (
         <div className="space-y-2">
           <Label className="flex items-center gap-2">
             <input type="checkbox" checked={!!rules.annual}
@@ -92,7 +95,7 @@ export function MovementSettings({ kind, label, rules, labels, salaries, date, o
           )}
         </div>
       )}
-      {mode !== "advance" && (
+      {!isAdvance && (
         <div className="space-y-2">
           <Label className="flex items-center gap-2">
             <input type="checkbox" checked={!!rules.adjustment}

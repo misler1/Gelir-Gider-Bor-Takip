@@ -5,6 +5,7 @@ import { Layout } from "@/components/Layout";
 import { useDateFilters } from "@/components/DateFilters";
 import { StatCard } from "@/components/StatCard";
 import { Badge } from "@/components/ui/badge";
+import { MovementLabelBadge } from "@/components/MovementLabelBadge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -48,7 +49,7 @@ function WalletScreen({ expected }: { expected: boolean }) {
           <Button asChild variant={expected ? "outline" : "default"}>
             <Link href={expected ? "/wallet" : "/wallet/expected"}>
               {expected ? <WalletIcon className="mr-2 h-4 w-4" /> : <CalendarDays className="mr-2 h-4 w-4" />}
-              {expected ? "Cüzdana dön" : "Beklenen"}
+              {expected ? "Cüzdana dön" : "Gelecek Dönemler"}
             </Link>
           </Button>
         </div>
@@ -144,7 +145,7 @@ function WalletScreen({ expected }: { expected: boolean }) {
               </TableHeader>
               <TableBody>
                 {monthLedger && (
-                  <TableRow className="bg-muted/40 font-medium">
+                  <TableRow record className="bg-muted/40 font-medium">
                     <TableCell className="whitespace-nowrap">{displayDate(`${period}-01`)}</TableCell>
                     <TableCell colSpan={3}>Önceki aydan devreden bakiye</TableCell>
                     <TableCell className={`whitespace-nowrap text-right tabular-nums ${monthLedger.carry < 0 ? "text-destructive" : monthLedger.carry > 0 ? "text-emerald-700 dark:text-emerald-400" : ""}`}>
@@ -158,7 +159,7 @@ function WalletScreen({ expected }: { expected: boolean }) {
                 {rows.map((row) => {
                   const income = row.kind === "income";
                   return (
-                    <TableRow key={`${row.kind}-${row.id}`}>
+                    <TableRow key={`${row.kind}-${row.id}`} tone={row.kind} record>
                       <TableCell className="whitespace-nowrap">{displayDate(row.day)}</TableCell>
                       <TableCell className="font-medium">
                         {row.detailPath ? (
@@ -166,7 +167,7 @@ function WalletScreen({ expected }: { expected: boolean }) {
                             {row.name}
                           </Link>
                         ) : row.name}
-                        {row.label && <Badge variant="secondary" className="ml-2">{row.label}</Badge>}
+                        <MovementLabelBadge label={row.label} />
                       </TableCell>
                       <TableCell>
                         <Badge variant={row.settledDay ? "secondary" : "outline"}>

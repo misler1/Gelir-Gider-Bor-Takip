@@ -116,7 +116,7 @@ export default function AddBank() {
   return (
     <Layout>
       <div className="flex items-center gap-4 mb-6">
-        <Button variant="ghost" size="icon" onClick={() => setLocation("/banks")}>
+        <Button variant="ghost" size="icon" aria-label="Bankalara dön" onClick={() => setLocation("/banks")}>
           <ArrowLeft className="w-5 h-5" />
         </Button>
         <h1 className="text-2xl font-bold font-display">{editId ? 'Banka / Borç Düzenle' : 'Banka / Borç Ekle'}</h1>
@@ -235,10 +235,13 @@ export default function AddBank() {
           onChange={(month, value) => setPaymentChanges((changes) => ({ ...changes, [month]: value }))}
         />
       )}
-      <div className="flex justify-end">
-        <Button onClick={handleSubmit} disabled={isPending || isEditingPayment || (!!editId && !editingBank)}>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button type="button" variant="outline" disabled={isPending} onClick={() => setLocation("/banks")}>
+          Vazgeç
+        </Button>
+        <Button type="button" onClick={handleSubmit} disabled={isPending || isEditingPayment || (!!editId && !editingBank)}>
           {isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
-          Bankayı Kaydet
+          Bankayı kaydet
         </Button>
       </div>
     </Layout>

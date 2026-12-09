@@ -1,13 +1,15 @@
 
 import { Router, type Express, type NextFunction, type Request, type Response } from "express";
 import type { Server } from "http";
-import { BankPaymentError, DatabaseStorage, ScheduleConflict, storage } from "./storage";
+import { BankPaymentError, DatabaseStorage, ScheduleConflict } from "./storage";
 import { api } from "@shared/routes";
 import { scenarioInput } from "@shared/schema";
 import { createScenario, findScenario, listScenarios } from "./scenarios";
 import { z } from "zod";
 import { istanbulDay } from "@shared/bank-debt";
 import { projectBank } from "@shared/bank-plan";
+import { cardPaymentInput, cardPurchaseInput, creditCardInput, creditCardsPath } from "@shared/credit-cards";
+import { CardError } from "./credit-cards";
 
 export async function registerRoutes(
   httpServer: Server,
@@ -19,32 +21,72 @@ export async function registerRoutes(
     (req: Request, res: Response, next: NextFunction) => { void handler(req, res, next).catch(next); };
   const relative = (path: string) => path.slice("/api".length);
   const scopedStorage = (res: Response) => res.locals.ledger as DatabaseStorage;
+  const owner = (res: Response) => res.locals.session.ownerId as number;
 
   app.get("/api/scenarios", handle(async (_req, res) => {
-    res.json(await listScenarios());
+    res.json(await listScenarios(owner(res)));
   }));
   app.post("/api/scenarios", handle(async (req, res) => {
     const input = scenarioInput.safeParse(req.body);
     if (!input.success) return res.status(400).json({ message: "Senaryo adını ve başlangıç seçimini kontrol edin." });
-    const scenario = await createScenario(input.data);
+    const scenario = await createScenario(owner(res), input.data);
     if (!scenario) return res.status(409).json({ message: "Bu adda bir senaryo zaten var." });
     res.status(201).json(scenario);
   }));
   app.get("/api/scenarios/:scenarioId", handle(async (req, res) => {
-    const scenario = await findScenario(Number(req.params.scenarioId));
+    const scenario = await findScenario(owner(res), Number(req.params.scenarioId));
     if (!scenario) return res.status(404).json({ message: "Senaryo bulunamadı." });
     res.json(scenario);
   }));
   app.use("/api/scenarios/:scenarioId", handle(async (req, res, next) => {
-    const scenario = await findScenario(Number(req.params.scenarioId));
+    const ownerId = owner(res);
+    const scenario = await findScenario(ownerId, Number(req.params.scenarioId));
     if (!scenario) return res.status(404).json({ message: "Senaryo bulunamadı." });
-    res.locals.ledger = new DatabaseStorage(scenario.id);
+    res.locals.ledger = new DatabaseStorage(ownerId, scenario.id);
     next();
   }), ledger);
   app.use("/api", (_req, res, next) => {
-    res.locals.ledger = storage;
+    res.locals.ledger = new DatabaseStorage(owner(res));
     next();
   }, ledger);
+
+  const cardsPath = relative(creditCardsPath);
+  const cardId = z.coerce.number().int().min(1).max(2147483647);
+  const cardRequest = (handler: (req: Request, res: Response) => Promise<unknown>) => handle(async (req, res, next) => {
+    try {
+      await handler(req, res);
+    } catch (error) {
+      if (error instanceof CardError) return res.status(error.status).json({ message: error.message });
+      if (error instanceof z.ZodError) return res.status(400).json({ message: "Kart, tarih ve tutar bilgilerini kontrol edin." });
+      next(error);
+    }
+  });
+  ledger.get(cardsPath, cardRequest(async (_req, res) => res.json(await scopedStorage(res).cards.list())));
+  ledger.post(cardsPath, cardRequest(async (req, res) => {
+    res.status(201).json(await scopedStorage(res).cards.create(creditCardInput.parse(req.body)));
+  }));
+  ledger.put(`${cardsPath}/:id`, cardRequest(async (req, res) => {
+    await scopedStorage(res).cards.update(cardId.parse(req.params.id), creditCardInput.parse(req.body));
+    res.sendStatus(204);
+  }));
+  ledger.delete(`${cardsPath}/:id`, cardRequest(async (req, res) => {
+    await scopedStorage(res).cards.delete(cardId.parse(req.params.id));
+    res.sendStatus(204);
+  }));
+  ledger.post(`${cardsPath}/:id/purchases`, cardRequest(async (req, res) => {
+    res.status(201).json(await scopedStorage(res).cards.savePurchase(cardId.parse(req.params.id), cardPurchaseInput.parse(req.body)));
+  }));
+  ledger.put(`${cardsPath}/:id/purchases/:activityId`, cardRequest(async (req, res) => {
+    res.json(await scopedStorage(res).cards.savePurchase(cardId.parse(req.params.id), cardPurchaseInput.parse(req.body),
+      cardId.parse(req.params.activityId)));
+  }));
+  ledger.post(`${cardsPath}/:id/payments`, cardRequest(async (req, res) => {
+    res.status(201).json(await scopedStorage(res).cards.pay(cardId.parse(req.params.id), cardPaymentInput.parse(req.body)));
+  }));
+  ledger.delete(`${cardsPath}/:id/activity/:activityId`, cardRequest(async (req, res) => {
+    await scopedStorage(res).cards.deleteActivity(cardId.parse(req.params.id), cardId.parse(req.params.activityId));
+    res.sendStatus(204);
+  }));
 
   // === INCOMES ===
   ledger.get(relative(api.incomes.list.path), handle(async (req, res) => {
@@ -54,7 +96,7 @@ export async function registerRoutes(
 
   ledger.get(relative(api.incomes.get.path), handle(async (req, res) => {
     const income = await scopedStorage(res).getIncome(Number(req.params.id));
-    if (!income) return res.status(404).json({ message: "Income not found" });
+    if (!income) return res.status(404).json({ message: "Gelir bulunamadı." });
     res.json(income);
   }));
 
@@ -78,11 +120,11 @@ export async function registerRoutes(
       if (err instanceof ScheduleConflict) return res.status(409).json({ message: err.message });
       if (err instanceof z.ZodError) {
         return res.status(400).json({
-          message: err.errors[0].message,
+          message: err.errors[0].code === "custom" ? err.errors[0].message : "Girilen bilgileri kontrol edin.",
           field: err.errors[0].path.join('.'),
         });
       }
-      res.status(500).json({ message: "Internal server error" });
+      res.status(500).json({ message: "Sunucuda bir hata oluştu. Tekrar deneyin." });
     }
   }));
 
@@ -106,11 +148,11 @@ export async function registerRoutes(
       if (err instanceof ScheduleConflict) return res.status(409).json({ message: err.message });
       if (err instanceof z.ZodError) {
         return res.status(400).json({
-          message: err.errors[0].message,
+          message: err.errors[0].code === "custom" ? err.errors[0].message : "Girilen bilgileri kontrol edin.",
           field: err.errors[0].path.join('.'),
         });
       }
-      res.status(500).json({ message: "Internal server error" });
+      res.status(500).json({ message: "Sunucuda bir hata oluştu. Tekrar deneyin." });
     }
   }));
 
@@ -140,11 +182,11 @@ export async function registerRoutes(
       if (err instanceof ScheduleConflict) return res.status(409).json({ message: err.message });
       if (err instanceof z.ZodError) {
         return res.status(400).json({
-          message: err.errors[0].message,
+          message: err.errors[0].code === "custom" ? err.errors[0].message : "Girilen bilgileri kontrol edin.",
           field: err.errors[0].path.join('.'),
         });
       }
-      res.status(500).json({ message: "Internal server error" });
+      res.status(500).json({ message: "Sunucuda bir hata oluştu. Tekrar deneyin." });
     }
   }));
 
@@ -156,7 +198,7 @@ export async function registerRoutes(
 
   ledger.get(relative(api.expenses.get.path), handle(async (req, res) => {
     const expense = await scopedStorage(res).getExpense(Number(req.params.id));
-    if (!expense) return res.status(404).json({ message: "Expense not found" });
+    if (!expense) return res.status(404).json({ message: "Gider bulunamadı." });
     res.json(expense);
   }));
 
@@ -178,11 +220,11 @@ export async function registerRoutes(
     } catch (err) {
       if (err instanceof z.ZodError) {
         return res.status(400).json({
-          message: err.errors[0].message,
+          message: err.errors[0].code === "custom" ? err.errors[0].message : "Girilen bilgileri kontrol edin.",
           field: err.errors[0].path.join('.'),
         });
       }
-      res.status(500).json({ message: "Internal server error" });
+      res.status(500).json({ message: "Sunucuda bir hata oluştu. Tekrar deneyin." });
     }
   }));
 
@@ -206,11 +248,11 @@ export async function registerRoutes(
       if (err instanceof BankPaymentError || err instanceof ScheduleConflict) return res.status(409).json({ message: err.message });
       if (err instanceof z.ZodError) {
         return res.status(400).json({
-          message: err.errors[0].message,
+          message: err.errors[0].code === "custom" ? err.errors[0].message : "Girilen bilgileri kontrol edin.",
           field: err.errors[0].path.join('.'),
         });
       }
-      res.status(500).json({ message: "Internal server error" });
+      res.status(500).json({ message: "Sunucuda bir hata oluştu. Tekrar deneyin." });
     }
   }));
 
@@ -243,11 +285,11 @@ export async function registerRoutes(
       if (err instanceof ScheduleConflict) return res.status(409).json({ message: err.message });
       if (err instanceof z.ZodError) {
         return res.status(400).json({
-          message: err.errors[0].message,
+          message: err.errors[0].code === "custom" ? err.errors[0].message : "Girilen bilgileri kontrol edin.",
           field: err.errors[0].path.join('.'),
         });
       }
-      res.status(500).json({ message: "Internal server error" });
+      res.status(500).json({ message: "Sunucuda bir hata oluştu. Tekrar deneyin." });
     }
   }));
 
@@ -259,7 +301,7 @@ export async function registerRoutes(
 
   ledger.get(relative(api.banks.get.path), handle(async (req, res) => {
     const bank = await scopedStorage(res).getBank(Number(req.params.id));
-    if (!bank) return res.status(404).json({ message: "Bank not found" });
+    if (!bank) return res.status(404).json({ message: "Banka bulunamadı." });
     res.json(bank);
   }));
 
@@ -301,11 +343,11 @@ export async function registerRoutes(
     } catch (err) {
       if (err instanceof z.ZodError) {
         return res.status(400).json({
-          message: err.errors[0].message,
+          message: err.errors[0].code === "custom" ? err.errors[0].message : "Girilen bilgileri kontrol edin.",
           field: err.errors[0].path.join('.'),
         });
       }
-      res.status(500).json({ message: "Internal server error" });
+      res.status(500).json({ message: "Sunucuda bir hata oluştu. Tekrar deneyin." });
     }
   }));
 
@@ -318,11 +360,11 @@ export async function registerRoutes(
     } catch (err) {
       if (err instanceof z.ZodError) {
         return res.status(400).json({
-          message: err.errors[0].message,
+          message: err.errors[0].code === "custom" ? err.errors[0].message : "Girilen bilgileri kontrol edin.",
           field: err.errors[0].path.join('.'),
         });
       }
-      res.status(500).json({ message: "Internal server error" });
+      res.status(500).json({ message: "Sunucuda bir hata oluştu. Tekrar deneyin." });
     }
   }));
 

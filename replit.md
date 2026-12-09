@@ -47,7 +47,7 @@ The backend uses a storage abstraction layer (`server/storage.ts`) that implemen
 ### Database
 - **PostgreSQL**: Primary database, connection via `DATABASE_URL` environment variable
 - **Drizzle ORM**: Type-safe database queries and migrations
-- **connect-pg-simple**: PostgreSQL session storage (available but sessions not currently implemented)
+- Application sessions and scenario unlocks are stored in PostgreSQL.
 
 ### Frontend Libraries
 - **@tanstack/react-query**: Server state management
@@ -82,3 +82,5 @@ For an existing database, apply `migrations/0001_wallet_bank_payments.sql` befor
 Apply `migrations/0002_income_end_date.sql` to existing databases before using editable recurring income end dates.
 
 Apply `migrations/0003_expense_end_date.sql` to existing databases before using editable recurring expense end dates.
+
+Apply migrations `0004_scenarios.sql` through `0007_user_accounts.sql` in order to existing databases that have not received them. Open `http://localhost:5000` on the server computer to set the first account's email, password, and scenario PIN. The first account takes ownership of the existing records. Users who register afterward start with an empty ledger. Use the same account and server address on each device to access the same records.

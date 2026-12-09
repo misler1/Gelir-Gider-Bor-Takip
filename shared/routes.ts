@@ -144,6 +144,8 @@ export const api = {
         200: z.array(z.custom<Omit<typeof expenseEntries.$inferSelect, "bankPaymentKey"> & {
           expenseName: string;
           bankMonth?: string;
+          cardId?: number;
+          cardClosesOn?: string;
           label: string | null;
           plannedAmount: string;
           earlyAmount: string | null;

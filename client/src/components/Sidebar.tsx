@@ -4,18 +4,27 @@ import {
   ArrowDownLeft,
   Wallet,
   CreditCard,
+  Receipt,
   Landmark,
   Layers,
+  LockKeyhole,
+  LogOut,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ScenarioContext } from "@/lib/scenario";
 import { AppBrand } from "@/components/AppBrand";
+import { useAccess } from "@/lib/access";
+import { useMutation } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { recordRowHeight } from "@/components/ui/table";
+import { useToast } from "@/hooks/use-toast";
 
 const items = [
   { href: "/wallet", icon: Wallet, label: "Hesap (Cüzdan)" },
   { href: "/income", icon: ArrowDownLeft, label: "Gelenler" },
-  { href: "/expenses", icon: CreditCard, label: "Gidenler" },
+  { href: "/expenses", icon: Receipt, label: "Gidenler" },
   { href: "/banks", icon: Landmark, label: "Bankalar ve borçlar" },
+  { href: "/credit-cards", icon: CreditCard, label: "Kredi Kartlarım" },
   { href: "/scenarios", icon: Layers, label: "Senaryolar" },
 ];
 
@@ -25,6 +34,12 @@ export function Sidebar({ mobile = false, onNavigate }: {
 }) {
   const [location] = useLocation();
   const scenario = useContext(ScenarioContext);
+  const { status, submit } = useAccess();
+  const { toast } = useToast();
+  const access = useMutation({
+    mutationFn: (action: "logout" | "scenarios/lock") => submit(action),
+    onError: (error) => toast({ title: error.message, variant: "destructive" }),
+  });
 
   return (
     <aside className={cn("flex-col border-r border-border bg-card", mobile ? "flex h-full w-full" : "hidden min-h-screen w-64 md:flex")}>
@@ -41,7 +56,8 @@ export function Sidebar({ mobile = false, onNavigate }: {
               onClick={onNavigate}
               aria-current={isActive ? "page" : undefined}
               className={cn(
-                "flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 cursor-pointer group",
+                "flex items-center gap-3 px-4 rounded-xl transition-all duration-200 cursor-pointer group",
+                recordRowHeight,
                 isActive
                   ? "bg-primary text-primary-foreground shadow-md shadow-primary/20"
                   : "text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -58,6 +74,18 @@ export function Sidebar({ mobile = false, onNavigate }: {
           );
         })}
       </nav>
+      <div className="space-y-1 border-t border-border p-4">
+        {status?.scenariosUntil && (scenario || location === "/scenarios") && (
+          <Button variant="ghost" className="w-full justify-start" disabled={access.isPending}
+            onClick={() => access.mutate("scenarios/lock")}>
+            <LockKeyhole aria-hidden="true" /> Senaryoları kilitle
+          </Button>
+        )}
+        <Button variant="ghost" className="w-full justify-start" disabled={access.isPending}
+          onClick={() => access.mutate("logout")}>
+          <LogOut aria-hidden="true" /> Çıkış yap
+        </Button>
+      </div>
     </aside>
   );
 }

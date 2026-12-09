@@ -2,6 +2,7 @@ import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
+import { registerAccess } from "./access";
 
 const app = express();
 const httpServer = createServer(app);
@@ -40,22 +41,10 @@ export function log(message: string, source = "express") {
 app.use((req, res, next) => {
   const start = Date.now();
   const path = req.path;
-  let capturedJsonResponse: Record<string, any> | undefined;
-
-  const originalResJson = res.json;
-  res.json = function (bodyJson, ...args) {
-    capturedJsonResponse = bodyJson;
-    return originalResJson.apply(res, [bodyJson, ...args]);
-  };
-
   res.on("finish", () => {
     const duration = Date.now() - start;
     if (path.startsWith("/api")) {
-      let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-      if (capturedJsonResponse) {
-        logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
-      }
-      log(logLine);
+      log(`${req.method} ${path} ${res.statusCode} in ${duration}ms`);
     }
   });
 
@@ -64,6 +53,7 @@ app.use((req, res, next) => {
 
 /* -------------------- SERVER BOOTSTRAP -------------------- */
 (async () => {
+  registerAccess(app);
   await registerRoutes(httpServer, app);
 
   app.use("/api", (_req, res) => {
@@ -73,7 +63,8 @@ app.use((req, res, next) => {
   /* -------- ERROR HANDLER -------- */
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
     const status = err.status || err.statusCode || 500;
-    const message = err.message || "Internal Server Error";
+    const message = status < 500 ? "İstek işlenemedi. Girilen bilgileri kontrol edin."
+      : "Sunucuda bir hata oluştu. Tekrar deneyin.";
     res.status(status).json({ message });
   });
 

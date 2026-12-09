@@ -10,6 +10,7 @@ import { applyPaymentChanges, debtTypeLabel, istanbulDay } from "@shared/bank-de
 import { expenseAmounts, incomeAmounts } from "@shared/movement-rules";
 import { and, eq, exists, inArray, isNull, sql, type Column } from "drizzle-orm";
 import { amount, cents, dueDay, interestCharges, nextDue, projectBank, updatePlanTerms } from "@shared/bank-plan";
+import { CreditCardStorage } from "./credit-cards";
 
 export class BankPaymentError extends Error {}
 export class ScheduleConflict extends Error {}
@@ -86,15 +87,20 @@ export interface IStorage {
 }
 
 export class DatabaseStorage implements IStorage {
-  constructor(private readonly scenarioId: number | null = null) {}
+  readonly cards: CreditCardStorage;
 
-  private inScope(column: Column) {
-    return this.scenarioId === null ? isNull(column) : eq(column, this.scenarioId);
+  constructor(private readonly ownerId: number, private readonly scenarioId: number | null = null) {
+    this.cards = new CreditCardStorage(ownerId, scenarioId);
+  }
+
+  private inScope(table: { ownerId: Column; scenarioId: Column }) {
+    return and(eq(table.ownerId, this.ownerId),
+      this.scenarioId === null ? isNull(table.scenarioId) : eq(table.scenarioId, this.scenarioId));
   }
 
   private lockIncomeRules(tx: LedgerTransaction) {
     // Serialize income changes that can alter another row's available advance.
-    return tx.execute(sql`select pg_advisory_xact_lock(401518, ${this.scenarioId ?? 0})`);
+    return tx.execute(sql`select pg_advisory_xact_lock(401518, ${this.ownerId})`);
   }
 
   private async validateIncomeRules(tx: LedgerTransaction, data: Partial<CreateIncomeRequest>, current?: Income) {
@@ -104,7 +110,7 @@ export class DatabaseStorage implements IStorage {
         throw new ScheduleConflict("Maaş avansı tek seferlik bir gelir olmalı.");
       }
       const [target] = await tx.select({ rules: incomes.rules }).from(incomes).where(and(
-        eq(incomes.id, rules.advanceFor), this.inScope(incomes.scenarioId),
+        eq(incomes.id, rules.advanceFor), this.inScope(incomes),
       ));
       if (!target?.rules?.salary || current?.id === rules.advanceFor) {
         throw new ScheduleConflict("Bu çalışma alanından bir maaş kaydı seçin.");
@@ -115,18 +121,18 @@ export class DatabaseStorage implements IStorage {
 
   private async ensureNoLinkedAdvances(tx: LedgerTransaction, id: number) {
     const [linked] = await tx.select({ id: incomes.id }).from(incomes).where(and(
-      this.inScope(incomes.scenarioId), sql`${incomes.rules} ->> 'advanceFor' = ${String(id)}`,
+      this.inScope(incomes), sql`${incomes.rules} ->> 'advanceFor' = ${String(id)}`,
     )).limit(1);
     if (linked) throw new ScheduleConflict("Bu maaşa bağlı avans kayıtları var. Önce avansların maaş bağlantısını değiştirin.");
   }
 
   // === INCOME ===
   async getIncomes(): Promise<Income[]> {
-    return await db.select().from(incomes).where(this.inScope(incomes.scenarioId));
+    return await db.select().from(incomes).where(this.inScope(incomes));
   }
 
   async getIncome(id: number): Promise<Income | undefined> {
-    const [income] = await db.select().from(incomes).where(and(eq(incomes.id, id), this.inScope(incomes.scenarioId)));
+    const [income] = await db.select().from(incomes).where(and(eq(incomes.id, id), this.inScope(incomes)));
     return income;
   }
 
@@ -136,7 +142,7 @@ export class DatabaseStorage implements IStorage {
       await this.validateIncomeRules(tx, data);
       const [newIncome] = await tx.insert(incomes).values({
         ...data,
-        scenarioId: this.scenarioId,
+        scenarioId: this.scenarioId, ownerId: this.ownerId,
         baseDate: new Date(data.baseDate),
         monthlySchedule: data.monthlySchedule || []
       }).returning();
@@ -146,7 +152,7 @@ export class DatabaseStorage implements IStorage {
         await tx.insert(incomeEntries).values(
           data.monthlySchedule.map((entry: any) => ({
             incomeId: newIncome.id,
-            scenarioId: this.scenarioId,
+            scenarioId: this.scenarioId, ownerId: this.ownerId,
             date: new Date(entry.date),
             amount: entry.amount,
             isReceived: entry.approved || false,
@@ -163,7 +169,7 @@ export class DatabaseStorage implements IStorage {
     return await db.transaction(async (tx) => {
       await this.lockIncomeRules(tx);
       const [existing] = await tx.select().from(incomes)
-        .where(and(eq(incomes.id, id), this.inScope(incomes.scenarioId)));
+        .where(and(eq(incomes.id, id), this.inScope(incomes)));
       if (!existing) return;
       await this.validateIncomeRules(tx, updates, existing);
       const schedule = updates.monthlySchedule as (Income["monthlySchedule"][number] & ScheduleItem)[] | undefined;
@@ -173,13 +179,13 @@ export class DatabaseStorage implements IStorage {
           baseDate: updates.baseDate ? new Date(updates.baseDate) : undefined,
           monthlySchedule: schedule?.map(withoutScheduleMetadata),
         })
-        .where(and(eq(incomes.id, id), this.inScope(incomes.scenarioId)))
+        .where(and(eq(incomes.id, id), this.inScope(incomes)))
         .returning();
       if (!updated) return;
 
       if (schedule) {
         const current = await tx.select().from(incomeEntries)
-          .where(and(eq(incomeEntries.incomeId, id), this.inScope(incomeEntries.scenarioId)))
+          .where(and(eq(incomeEntries.incomeId, id), this.inScope(incomeEntries)))
           .orderBy(incomeEntries.id).for("update");
         const changes = reconcileSchedule(schedule, current);
         if (hasSettledConflict(schedule, changes, current.filter((entry) => entry.isReceived).map((entry) => entry.id))
@@ -187,14 +193,14 @@ export class DatabaseStorage implements IStorage {
           throw new ScheduleConflict("Tahsil edilmiş bir gelir satırı var. Kaydı yeniden açıp planı güncelle.");
         }
         for (const { id: entryId, ...values } of changes.updated) {
-          await tx.update(incomeEntries).set(values).where(eq(incomeEntries.id, entryId));
+          await tx.update(incomeEntries).set(values).where(and(eq(incomeEntries.id, entryId), this.inScope(incomeEntries)));
         }
         if (changes.removed.length) {
-          await tx.delete(incomeEntries).where(inArray(incomeEntries.id, changes.removed));
+          await tx.delete(incomeEntries).where(and(inArray(incomeEntries.id, changes.removed), this.inScope(incomeEntries)));
         }
         if (changes.inserted.length) {
           await tx.insert(incomeEntries).values(changes.inserted.map((entry) => ({
-            incomeId: id, scenarioId: this.scenarioId, date: new Date(entry.date), amount: entry.amount,
+            incomeId: id, scenarioId: this.scenarioId, ownerId: this.ownerId, date: new Date(entry.date), amount: entry.amount,
             isReceived: entry.approved ?? false,
             settledAt: entry.approved ? new Date() : null,
           })));
@@ -209,7 +215,7 @@ export class DatabaseStorage implements IStorage {
     await db.transaction(async (tx) => {
       await this.lockIncomeRules(tx);
       await this.ensureNoLinkedAdvances(tx, id);
-      await tx.delete(incomes).where(and(eq(incomes.id, id), this.inScope(incomes.scenarioId)));
+      await tx.delete(incomes).where(and(eq(incomes.id, id), this.inScope(incomes)));
     });
   }
 
@@ -217,6 +223,7 @@ export class DatabaseStorage implements IStorage {
     return await executor.select({
       id: incomeEntries.id,
       scenarioId: incomeEntries.scenarioId,
+      ownerId: incomeEntries.ownerId,
       incomeId: incomeEntries.incomeId,
       date: incomeEntries.date,
       amount: incomeEntries.amount,
@@ -230,7 +237,7 @@ export class DatabaseStorage implements IStorage {
     })
     .from(incomeEntries)
     .innerJoin(incomes, eq(incomeEntries.incomeId, incomes.id))
-    .where(and(this.inScope(incomeEntries.scenarioId), this.inScope(incomes.scenarioId)))
+    .where(and(this.inScope(incomeEntries), this.inScope(incomes)))
     .orderBy(incomeEntries.date);
   }
 
@@ -244,7 +251,7 @@ export class DatabaseStorage implements IStorage {
       const rows = await this.getIncomeRows(tx);
       const row = rows.find((item) => item.id === id);
       const parent = updates.incomeId == null ? undefined : exists(tx.select({ id: incomes.id }).from(incomes)
-        .where(and(eq(incomes.id, updates.incomeId), this.inScope(incomes.scenarioId))));
+        .where(and(eq(incomes.id, updates.incomeId), this.inScope(incomes))));
       if (row?.rules && (updates.amount !== undefined || updates.date !== undefined || updates.incomeId !== undefined)) {
         throw new ScheduleConflict("Kurallı gelirin tutarını veya tarihini gelir planından düzenleyin.");
       }
@@ -256,18 +263,18 @@ export class DatabaseStorage implements IStorage {
         advanceDeduction: updates.isReceived === false ? null : settled?.advanceDeduction,
         settledAt: updates.isReceived === undefined ? undefined : updates.isReceived
           ? sql`coalesce(${incomeEntries.settledAt}, now() at time zone 'UTC')` : null,
-      }).where(and(eq(incomeEntries.id, id), this.inScope(incomeEntries.scenarioId), parent)).returning();
+      }).where(and(eq(incomeEntries.id, id), this.inScope(incomeEntries), parent)).returning();
       return updated;
     });
   }
 
   // === EXPENSE ===
   async getExpenses(): Promise<Expense[]> {
-    return await db.select().from(expenses).where(this.inScope(expenses.scenarioId));
+    return await db.select().from(expenses).where(this.inScope(expenses));
   }
 
   async getExpense(id: number): Promise<Expense | undefined> {
-    const [expense] = await db.select().from(expenses).where(and(eq(expenses.id, id), this.inScope(expenses.scenarioId)));
+    const [expense] = await db.select().from(expenses).where(and(eq(expenses.id, id), this.inScope(expenses)));
     return expense;
   }
 
@@ -275,7 +282,7 @@ export class DatabaseStorage implements IStorage {
     return await db.transaction(async (tx) => {
       const [newExpense] = await tx.insert(expenses).values({
         ...data,
-        scenarioId: this.scenarioId,
+        scenarioId: this.scenarioId, ownerId: this.ownerId,
         date: new Date(data.date),
         monthlySchedule: data.monthlySchedule || []
       }).returning();
@@ -284,7 +291,7 @@ export class DatabaseStorage implements IStorage {
         await tx.insert(expenseEntries).values(
           data.monthlySchedule.map((entry: any) => ({
             expenseId: newExpense.id,
-            scenarioId: this.scenarioId,
+            scenarioId: this.scenarioId, ownerId: this.ownerId,
             date: new Date(entry.date),
             amount: entry.amount,
             isPaid: entry.paid || false,
@@ -300,7 +307,7 @@ export class DatabaseStorage implements IStorage {
   async updateExpense(id: number, updates: any): Promise<Expense | undefined> {
     return await db.transaction(async (tx) => {
       const [bankPayment] = await tx.select({ id: expenseEntries.id }).from(expenseEntries)
-        .where(and(eq(expenseEntries.expenseId, id), this.inScope(expenseEntries.scenarioId),
+        .where(and(eq(expenseEntries.expenseId, id), this.inScope(expenseEntries),
           sql`${expenseEntries.bankId} is not null`)).limit(1);
       if (bankPayment) throw new BankPaymentError("Kaydedilmiş banka ödemesi değiştirilemez.");
       const schedule = updates.monthlySchedule as (Expense["monthlySchedule"][number] & ScheduleItem)[] | undefined;
@@ -310,13 +317,13 @@ export class DatabaseStorage implements IStorage {
           date: updates.date ? new Date(updates.date) : undefined,
           monthlySchedule: schedule?.map(withoutScheduleMetadata),
         })
-        .where(and(eq(expenses.id, id), this.inScope(expenses.scenarioId)))
+        .where(and(eq(expenses.id, id), this.inScope(expenses)))
         .returning();
       if (!updated) return;
 
       if (schedule) {
         const current = await tx.select().from(expenseEntries)
-          .where(and(eq(expenseEntries.expenseId, id), this.inScope(expenseEntries.scenarioId)))
+          .where(and(eq(expenseEntries.expenseId, id), this.inScope(expenseEntries)))
           .orderBy(expenseEntries.id).for("update");
         const changes = reconcileSchedule(schedule, current);
         if (hasSettledConflict(schedule, changes, current.filter((entry) => entry.isPaid).map((entry) => entry.id))
@@ -324,14 +331,14 @@ export class DatabaseStorage implements IStorage {
           throw new ScheduleConflict("Ödenmiş bir gider satırı var. Kaydı yeniden açıp planı güncelle.");
         }
         for (const { id: entryId, ...values } of changes.updated) {
-          await tx.update(expenseEntries).set(values).where(eq(expenseEntries.id, entryId));
+          await tx.update(expenseEntries).set(values).where(and(eq(expenseEntries.id, entryId), this.inScope(expenseEntries)));
         }
         if (changes.removed.length) {
-          await tx.delete(expenseEntries).where(inArray(expenseEntries.id, changes.removed));
+          await tx.delete(expenseEntries).where(and(inArray(expenseEntries.id, changes.removed), this.inScope(expenseEntries)));
         }
         if (changes.inserted.length) {
           await tx.insert(expenseEntries).values(changes.inserted.map((entry) => ({
-            expenseId: id, scenarioId: this.scenarioId, date: new Date(entry.date), amount: entry.amount,
+            expenseId: id, scenarioId: this.scenarioId, ownerId: this.ownerId, date: new Date(entry.date), amount: entry.amount,
             isPaid: entry.paid ?? false,
             settledAt: entry.paid ? new Date() : null,
           })));
@@ -343,13 +350,13 @@ export class DatabaseStorage implements IStorage {
   }
 
   async deleteExpense(id: number): Promise<void> {
-    const [deleted] = await db.delete(expenses).where(and(eq(expenses.id, id), this.inScope(expenses.scenarioId), sql`not exists (
+    const [deleted] = await db.delete(expenses).where(and(eq(expenses.id, id), this.inScope(expenses), sql`not exists (
       select 1 from ${expenseEntries}
       where ${expenseEntries.expenseId} = ${expenses.id} and ${expenseEntries.bankId} is not null
     )`)).returning({ id: expenses.id });
     if (deleted) return;
     const [bankPayment] = await db.select({ id: expenseEntries.id }).from(expenseEntries)
-      .where(and(eq(expenseEntries.expenseId, id), this.inScope(expenseEntries.scenarioId),
+      .where(and(eq(expenseEntries.expenseId, id), this.inScope(expenseEntries),
         sql`${expenseEntries.bankId} is not null`)).limit(1);
     if (bankPayment) throw new BankPaymentError("Kaydedilmiş banka ödemesi silinemez.");
   }
@@ -358,6 +365,7 @@ export class DatabaseStorage implements IStorage {
     return executor.select({
         id: expenseEntries.id,
         scenarioId: expenseEntries.scenarioId,
+        ownerId: expenseEntries.ownerId,
         expenseId: expenseEntries.expenseId,
         date: expenseEntries.date,
         amount: expenseEntries.amount,
@@ -369,7 +377,7 @@ export class DatabaseStorage implements IStorage {
         label: expenses.label,
         rules: expenses.rules,
       }).from(expenseEntries).innerJoin(expenses, eq(expenseEntries.expenseId, expenses.id))
-        .where(and(this.inScope(expenseEntries.scenarioId), this.inScope(expenses.scenarioId),
+        .where(and(this.inScope(expenseEntries), this.inScope(expenses),
           expenseId === undefined ? undefined : eq(expenses.id, expenseId)));
   }
 
@@ -380,11 +388,11 @@ export class DatabaseStorage implements IStorage {
         ...row, canEnterActualPayment: !!row.rules?.credit && !row.isPaid && row.bankId === null,
       }));
       const activeBanks = await tx.select().from(banks)
-        .where(and(eq(banks.isActive, true), this.inScope(banks.scenarioId)));
+        .where(and(eq(banks.isActive, true), this.inScope(banks)));
       const installments = activeBanks.flatMap((bank) => projectBank(bank, day).rows.filter((row) => row.payment > 0).map((row) => ({
         id: -(bank.id * 1_000_000 + Number(row.month.replace("-", ""))),
         expenseId: null,
-        scenarioId: this.scenarioId,
+        scenarioId: this.scenarioId, ownerId: this.ownerId,
         date: new Date(row.day),
         amount: amount(row.payment),
         plannedAmount: amount(row.payment),
@@ -398,21 +406,22 @@ export class DatabaseStorage implements IStorage {
         bankMonth: row.month,
         expenseName: `${bank.name} · Taksit`,
       })));
-      return [...entries, ...installments].sort((a, b) => a.date.getTime() - b.date.getTime() || a.id - b.id);
+      const cardRows = await this.cards.expenseRows(tx);
+      return [...entries, ...installments, ...cardRows].sort((a, b) => a.date.getTime() - b.date.getTime() || a.id - b.id);
     }, { isolationLevel: "repeatable read", accessMode: "read only" });
   }
 
   async updateExpenseEntry(id: number, updates: UpdateExpenseEntryRequest): Promise<ExpenseEntry | undefined> {
     const { actualPayment, ...changes } = updates;
     return db.transaction(async (tx) => {
-      const scoped = and(eq(expenseEntries.id, id), isNull(expenseEntries.bankId), this.inScope(expenseEntries.scenarioId));
+      const scoped = and(eq(expenseEntries.id, id), isNull(expenseEntries.bankId), this.inScope(expenseEntries));
       const [entry] = await tx.select().from(expenseEntries).where(scoped);
       if (!entry) return;
       const parent = changes.expenseId == null ? undefined : exists(tx.select({ id: expenses.id }).from(expenses)
-        .where(and(eq(expenses.id, changes.expenseId), this.inScope(expenses.scenarioId))));
+        .where(and(eq(expenses.id, changes.expenseId), this.inScope(expenses))));
       if (entry.expenseId !== null) {
         await tx.select({ id: expenses.id }).from(expenses)
-          .where(and(eq(expenses.id, entry.expenseId), this.inScope(expenses.scenarioId))).for("update");
+          .where(and(eq(expenses.id, entry.expenseId), this.inScope(expenses))).for("update");
       }
       const rows = entry.expenseId === null ? [] : await this.getExpenseRows(tx, entry.expenseId);
       const row = rows.find((item) => item.id === id);
@@ -437,11 +446,11 @@ export class DatabaseStorage implements IStorage {
 
   // === BANKS ===
   async getBanks(): Promise<Bank[]> {
-    return await db.select().from(banks).where(this.inScope(banks.scenarioId));
+    return await db.select().from(banks).where(this.inScope(banks));
   }
 
   async getBank(id: number): Promise<Bank | undefined> {
-    const [bank] = await db.select().from(banks).where(and(eq(banks.id, id), this.inScope(banks.scenarioId)));
+    const [bank] = await db.select().from(banks).where(and(eq(banks.id, id), this.inScope(banks)));
     return bank;
   }
 
@@ -449,7 +458,7 @@ export class DatabaseStorage implements IStorage {
     const today = istanbulDay();
     const [newBank] = await db.insert(banks).values({
       ...data,
-      scenarioId: this.scenarioId,
+      scenarioId: this.scenarioId, ownerId: this.ownerId,
       customPayments: applyPaymentChanges({}, data.customPayments ?? {}),
       balanceDay: today,
       nextPaymentDay: nextDue(today, data.paymentDueDay ?? 5),
@@ -459,23 +468,23 @@ export class DatabaseStorage implements IStorage {
 
   async updateBank(id: number, updates: Partial<CreateBankRequest>): Promise<Bank | undefined> {
     return db.transaction(async (tx) => {
-      const [bank] = await tx.select().from(banks).where(and(eq(banks.id, id), this.inScope(banks.scenarioId))).for("update");
+      const [bank] = await tx.select().from(banks).where(and(eq(banks.id, id), this.inScope(banks))).for("update");
       if (!bank) return;
       const [updated] = await tx.update(banks).set({
         ...updates,
         ...updatePlanTerms(bank, updates, istanbulDay()),
-      }).where(eq(banks.id, id)).returning();
+      }).where(and(eq(banks.id, id), this.inScope(banks))).returning();
       return updated;
     });
   }
 
   async recordBankPayment(id: number, input: BankPaymentRequest) {
     return db.transaction(async (tx) => {
-      const [bank] = await tx.select().from(banks).where(and(eq(banks.id, id), this.inScope(banks.scenarioId))).for("update");
+      const [bank] = await tx.select().from(banks).where(and(eq(banks.id, id), this.inScope(banks))).for("update");
       if (!bank) return;
       const key = `${id}:${input.requestId}`;
       const [previous] = await tx.select({ amount: expenseEntries.amount }).from(expenseEntries)
-        .where(and(eq(expenseEntries.bankPaymentKey, key), this.inScope(expenseEntries.scenarioId))).limit(1);
+        .where(and(eq(expenseEntries.bankPaymentKey, key), this.inScope(expenseEntries))).limit(1);
       if (previous) return previous;
 
       const now = new Date();
@@ -502,27 +511,25 @@ export class DatabaseStorage implements IStorage {
         balanceDay: today,
         nextPaymentDay: advance ? dueDay(input.month, due, 1) : bank.nextPaymentDay ?? nextDue(balanceDay, due),
         paidMonths: installment ? [...bank.paidMonths, input.month] : bank.paidMonths,
-      }).where(eq(banks.id, id));
+      }).where(and(eq(banks.id, id), this.inScope(banks)));
 
       const date = new Date(today);
       const paidAmount = amount(payment);
       const [source] = await tx.insert(expenses).values({
-        scenarioId: this.scenarioId,
+        scenarioId: this.scenarioId, ownerId: this.ownerId,
         name: `${bank.name} · ${installment ? "Taksit ödemesi" : "Ara ödeme"}`,
         label: debtTypeLabel(bank.debtType),
         amount: paidAmount, date, isRecurring: false,
       }).returning({ id: expenses.id });
       await tx.insert(expenseEntries).values({
         expenseId: source.id, date, amount: paidAmount, isPaid: true,
-        settledAt: now, bankId: id, bankPaymentKey: key, scenarioId: this.scenarioId,
+        settledAt: now, bankId: id, bankPaymentKey: key, scenarioId: this.scenarioId, ownerId: this.ownerId,
       });
       return { amount: paidAmount };
     });
   }
 
   async deleteBank(id: number): Promise<void> {
-    await db.delete(banks).where(and(eq(banks.id, id), this.inScope(banks.scenarioId)));
+    await db.delete(banks).where(and(eq(banks.id, id), this.inScope(banks)));
   }
 }
-
-export const storage = new DatabaseStorage();

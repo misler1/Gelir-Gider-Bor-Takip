@@ -1,17 +1,20 @@
 
 import { db } from "./db";
-import { incomes, incomeEntries, expenses, expenseEntries, banks } from "@shared/schema";
-import { isNull } from "drizzle-orm";
+import { incomes, incomeEntries, expenses, expenseEntries, banks, appAccess, scenarios } from "@shared/schema";
 
 async function seed() {
   console.log("Seeding database...");
 
-  // Reset the main ledger without removing saved scenarios.
-  await db.delete(incomeEntries).where(isNull(incomeEntries.scenarioId));
-  await db.delete(incomes).where(isNull(incomes.scenarioId));
-  await db.delete(expenseEntries).where(isNull(expenseEntries.scenarioId));
-  await db.delete(expenses).where(isNull(expenses.scenarioId));
-  await db.delete(banks).where(isNull(banks.scenarioId));
+  const existing = await Promise.all([
+    db.select({ id: appAccess.id }).from(appAccess).limit(1),
+    db.select({ id: scenarios.id }).from(scenarios).limit(1),
+    db.select({ id: incomes.id }).from(incomes).limit(1),
+    db.select({ id: expenses.id }).from(expenses).limit(1),
+    db.select({ id: banks.id }).from(banks).limit(1),
+  ]);
+  if (existing.some((rows) => rows.length > 0)) {
+    throw new Error("Örnek kayıtlar yalnızca boş bir test veritabanına eklenebilir.");
+  }
 
   // 1. Create Income
   const [salary] = await db.insert(incomes).values({
@@ -98,4 +101,4 @@ async function seed() {
   console.log("Seeding complete!");
 }
 
-seed().catch(console.error);
+seed().catch((error) => { console.error(error); process.exitCode = 1; });

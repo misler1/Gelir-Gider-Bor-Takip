@@ -51,14 +51,24 @@ const TableFooter = React.forwardRef<
 ))
 TableFooter.displayName = "TableFooter"
 
+const rowTones = {
+  income: "bg-emerald-50/[.35] even:bg-emerald-50/70 hover:bg-emerald-100/[.55] dark:bg-emerald-950/20 dark:even:bg-emerald-950/[.35] dark:hover:bg-emerald-900/40",
+  expense: "bg-rose-50/[.35] even:bg-rose-50/70 hover:bg-rose-100/[.55] dark:bg-rose-950/20 dark:even:bg-rose-950/[.35] dark:hover:bg-rose-900/40",
+};
+
+const recordRowHeight = "h-[49px]";
+
 const TableRow = React.forwardRef<
   HTMLTableRowElement,
-  React.HTMLAttributes<HTMLTableRowElement>
->(({ className, ...props }, ref) => (
+  React.HTMLAttributes<HTMLTableRowElement> & { tone?: keyof typeof rowTones; record?: boolean }
+>(({ className, tone, record, ...props }, ref) => (
   <tr
     ref={ref}
     className={cn(
       "border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted",
+      tone && rowTones[tone],
+      record && recordRowHeight,
+      record && "whitespace-nowrap [&>td]:py-0",
       className
     )}
     {...props}
@@ -106,6 +116,7 @@ const TableCaption = React.forwardRef<
 TableCaption.displayName = "TableCaption"
 
 export {
+  recordRowHeight,
   Table,
   TableHeader,
   TableBody,

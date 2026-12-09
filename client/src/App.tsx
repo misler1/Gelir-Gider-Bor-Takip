@@ -16,8 +16,11 @@ import AddExpense from "@/pages/AddExpense";
 import BanksDashboard from "@/pages/BanksDashboard";
 import AddBank from "@/pages/AddBank";
 import BankPlan from "@/pages/BankPlan";
+import CreditCards, { CreditCardDetail } from "@/pages/CreditCards";
 import { ExpectedWallet, Wallet } from "@/pages/Wallet";
 import Scenarios from "@/pages/Scenarios";
+import { AccessProvider } from "@/lib/access";
+import { LoginGate, ScenarioGate } from "@/components/AccessGate";
 
 function LedgerRoutes({ scenario = false }: { scenario?: boolean }) {
   return (
@@ -38,6 +41,8 @@ function LedgerRoutes({ scenario = false }: { scenario?: boolean }) {
       <Route path="/banks" component={BanksDashboard} />
       <Route path="/banks/add" component={AddBank} />
       <Route path="/banks/:id/plan" component={BankPlan} />
+      <Route path="/credit-cards" component={CreditCards} />
+      <Route path="/credit-cards/:id" component={CreditCardDetail} />
       
       {/* Fallback */}
       <Route component={NotFound} />
@@ -59,9 +64,9 @@ function ScenarioWorkspace({ id }: { id: string }) {
 function Router() {
   return (
     <Switch>
-      <Route path="/scenarios" component={Scenarios} />
+      <Route path="/scenarios"><ScenarioGate><Scenarios /></ScenarioGate></Route>
       <Route path="/scenarios/:scenarioId" nest>
-        {({ scenarioId }) => <ScenarioWorkspace key={scenarioId} id={scenarioId} />}
+        {({ scenarioId }) => <ScenarioGate><ScenarioWorkspace key={scenarioId} id={scenarioId} /></ScenarioGate>}
       </Route>
       <Route><LedgerRoutes /></Route>
     </Switch>
@@ -73,9 +78,13 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <Toaster />
-        <DateFilters>
-          <Router />
-        </DateFilters>
+        <AccessProvider>
+          <LoginGate>
+            <DateFilters>
+              <Router />
+            </DateFilters>
+          </LoginGate>
+        </AccessProvider>
       </TooltipProvider>
     </QueryClientProvider>
   );

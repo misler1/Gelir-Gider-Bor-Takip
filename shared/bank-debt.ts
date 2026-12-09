@@ -29,6 +29,11 @@ export const debtTypes = [
     description: "Kredi kartının faiz işleyen, devreden borcu. Kart ekstresi ve sözleşmedeki faiz oranını kullanın.",
   },
   {
+    value: "Loan",
+    label: "Kredi",
+    description: "Düzenli taksitlerle geri ödenen kredi borcu.",
+  },
+  {
     value: "KMH",
     label: "Kredili Mevduat Hesabı (KMH)",
     description: "Vadesiz hesabınıza bağlı eksi bakiye limiti. Faiz kullanılan tutara ve gün sayısına göre işler. Ek Hesap ve Avans Hesap da bu ürünün adları olabilir.",

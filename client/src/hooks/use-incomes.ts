@@ -1,3 +1,4 @@
+import { fetchApp } from "@/lib/queryClient";
 import { useLedgerPath } from "@/lib/scenario";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, buildUrl } from "../shared/routes";
@@ -12,8 +13,8 @@ export function useIncomes() {
   return useQuery({
     queryKey: [ledgerPath(api.incomes.list.path)],
     queryFn: async ({ signal }) => {
-      const res = await fetch(ledgerPath(api.incomes.list.path), { signal });
-      if (!res.ok) throw new Error("Failed to fetch incomes");
+      const res = await fetchApp(ledgerPath(api.incomes.list.path), { signal });
+      if (!res.ok) throw new Error("Gelirler yüklenemedi.");
       return api.incomes.list.responses[200].parse(await res.json());
     },
   });
@@ -25,7 +26,7 @@ export function useCreateIncome() {
 
   return useMutation({
     mutationFn: async (data: CreateIncomeRequest) => {
-      const res = await fetch(ledgerPath(api.incomes.create.path), {
+      const res = await fetchApp(ledgerPath(api.incomes.create.path), {
         method: api.incomes.create.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
@@ -52,7 +53,7 @@ export function useDeleteIncome() {
   return useMutation({
     mutationFn: async (id: number) => {
       const url = buildUrl(ledgerPath(api.incomes.delete.path), { id });
-      const res = await fetch(url, { method: api.incomes.delete.method });
+      const res = await fetchApp(url, { method: api.incomes.delete.method });
       if (!res.ok) {
         const error = await res.json().catch(() => ({}));
         throw new Error(error.message || "Gelir silinemedi.");
@@ -72,7 +73,7 @@ export function useUpdateIncome() {
   return useMutation({
     mutationFn: async ({ id, ...data }: { id: number } & CreateIncomeRequest) => {
       const url = buildUrl(ledgerPath(api.incomes.update.path), { id });
-      const res = await fetch(url, {
+      const res = await fetchApp(url, {
         method: api.incomes.update.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
@@ -117,8 +118,8 @@ export function useIncomeEntries(params?: {
         url += `?${queryParams.toString()}`;
       }
 
-      const res = await fetch(url, { signal });
-      if (!res.ok) throw new Error("Failed to fetch income entries");
+      const res = await fetchApp(url, { signal });
+      if (!res.ok) throw new Error("Gelir hareketleri yüklenemedi.");
       return api.incomeEntries.list.responses[200].parse(await res.json());
     },
   });
@@ -133,7 +134,7 @@ export function useUpdateIncomeEntry() {
       { id, ...updates }: { id: number } & UpdateIncomeEntryRequest
     ) => {
       const url = buildUrl(ledgerPath(api.incomeEntries.update.path), { id });
-      const res = await fetch(url, {
+      const res = await fetchApp(url, {
         method: api.incomeEntries.update.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updates),

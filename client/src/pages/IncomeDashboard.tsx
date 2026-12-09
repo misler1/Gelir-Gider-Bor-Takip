@@ -1,6 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
+import { MovementLabelBadge } from "@/components/MovementLabelBadge";
 import { MovementLabelFilter } from "@/components/MovementLabelFilter";
 import {
   useUpdateIncomeEntry,
@@ -74,12 +74,12 @@ export default function IncomeDashboard() {
     deleteIncome(incomeId, {
       onSuccess: () =>
         toast({
-          title: "Income deleted",
-          description: "All related entries removed.",
+          title: "Gelir silindi",
+          description: "Bu gelire bağlı tüm dönem kayıtları silindi.",
         }),
       onError: (error) =>
         toast({
-          title: "Error",
+          title: "Gelir silinemedi",
           description: error.message,
           variant: "destructive",
         }),
@@ -149,7 +149,7 @@ export default function IncomeDashboard() {
               </TableRow>
             ) : (
               filteredEntries.map((entry) => (
-                <TableRow key={entry.id}>
+                <TableRow key={entry.id} tone="income" record>
                   <TableCell>
                     <Checkbox
                       aria-label={"Tahsil edildi: " + entry.incomeName}
@@ -161,7 +161,7 @@ export default function IncomeDashboard() {
                   </TableCell>
                   <TableCell>
                     {entry.incomeName}
-                    {entry.label && <Badge variant="secondary" className="ml-2">{entry.label}</Badge>}
+                    <MovementLabelBadge label={entry.label} />
                   </TableCell>
                   <TableCell>
                     {displayDate(dateKey(entry.date))}
@@ -186,26 +186,26 @@ export default function IncomeDashboard() {
                       </Button>
                       <AlertDialog>
                         <AlertDialogTrigger asChild>
-                          <Button variant="ghost" size="icon">
+                          <Button variant="ghost" size="icon" aria-label={`Geliri sil: ${entry.incomeName}`}>
                             <Trash2 className="w-4 h-4 text-red-500" />
                           </Button>
                         </AlertDialogTrigger>
                         <AlertDialogContent>
                           <AlertDialogHeader>
-                            <AlertDialogTitle>Delete income?</AlertDialogTitle>
+                            <AlertDialogTitle>Gelir silinsin mi?</AlertDialogTitle>
                             <AlertDialogDescription>
-                              This deletes all months.
+                              Bu gelire bağlı tüm dönem kayıtları silinecek.
                             </AlertDialogDescription>
                           </AlertDialogHeader>
                           <AlertDialogFooter>
-                            <AlertDialogCancel>Cancel</AlertDialogCancel>
+                            <AlertDialogCancel>Vazgeç</AlertDialogCancel>
                             <AlertDialogAction
                               className="bg-red-600"
                               onClick={() =>
                                 entry.incomeId && handleDelete(entry.incomeId)
                               }
                             >
-                              Delete
+                              Sil
                             </AlertDialogAction>
                           </AlertDialogFooter>
                         </AlertDialogContent>
