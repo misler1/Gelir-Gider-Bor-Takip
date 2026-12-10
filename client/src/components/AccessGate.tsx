@@ -1,8 +1,9 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { LockKeyhole } from "lucide-react";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { AppBrand } from "@/components/AppBrand";
+import { PasswordResetForm } from "@/components/PasswordResetForm";
 import { Layout } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,8 +12,8 @@ import { Label } from "@/components/ui/label";
 import { useAccess } from "@/lib/access";
 import { accountEmail, appPassword, scenarioPin } from "@shared/access";
 
-function AccessForm({ setup = false, scenarios = false, previousPassword = false }: {
-  setup?: boolean; scenarios?: boolean; previousPassword?: boolean;
+function AccessForm({ setup = false, scenarios = false, previousPassword = false, onForgot, notice }: {
+  setup?: boolean; scenarios?: boolean; previousPassword?: boolean; onForgot?: (email: string) => void; notice?: string;
 }) {
   const { submit } = useAccess();
   const [register, setRegister] = useState(false);
@@ -103,9 +104,15 @@ function AccessForm({ setup = false, scenarios = false, previousPassword = false
             </div>
           )}
           {message && <p role="alert" className="text-sm text-destructive">{message}</p>}
+          {!register && notice && <p role="status" className="text-sm">{notice}</p>}
           <Button type="submit" className="w-full" disabled={action.isPending}>
             {action.isPending ? "Lütfen bekle…" : scenarios ? "Senaryoları aç" : setup ? "Kurulumu tamamla" : register ? "Kaydol" : "Giriş yap"}
           </Button>
+          {onForgot && !register && (
+            <Button type="button" variant="ghost" className="w-full text-primary underline-offset-4 hover:underline" disabled={action.isPending} onClick={() => onForgot(email)}>
+              Şifremi unuttum
+            </Button>
+          )}
           {!setup && !scenarios && (
             <Button type="button" variant="ghost" className="w-full" disabled={action.isPending} onClick={() => {
               setRegister(!register);
@@ -136,8 +143,34 @@ function AccessForm({ setup = false, scenarios = false, previousPassword = false
   );
 }
 
+function readResetToken() {
+  return new URLSearchParams(window.location.hash.slice(1)).get("sifre-yenile") || null;
+}
+
 export function LoginGate({ children }: { children: ReactNode }) {
   const { status, loading, failed, refresh } = useAccess();
+  const [resetToken, setResetToken] = useState(readResetToken);
+  const [resetEmail, setResetEmail] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+
+  useEffect(() => {
+    const update = () => setResetToken(readResetToken());
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, []);
+
+  function closeReset() {
+    if (resetToken !== null) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    setResetToken(null);
+    setResetEmail(undefined);
+  }
+
+  if (resetToken !== null || resetEmail !== undefined) {
+    return <main className="flex min-h-screen items-center justify-center bg-muted/30 p-4">
+      <PasswordResetForm key={resetToken || "request"} token={resetToken} initialEmail={resetEmail ?? ""} onCancel={closeReset}
+        onComplete={() => { closeReset(); setNotice("Şifren yenilendi. Yeni şifrenle giriş yapabilirsin."); }} />
+    </main>;
+  }
   if (status?.sessionUntil && status.sessionUntil > Date.now()) return <div key={status.email}>{children}</div>;
   return (
     <main className="flex min-h-screen items-center justify-center bg-muted/30 p-4">
@@ -150,7 +183,8 @@ export function LoginGate({ children }: { children: ReactNode }) {
         ) : status?.setupRequired && !status.setupAllowed
           ? <p className="max-w-md text-center">İlk kurulumu Uz Finans’ın çalıştığı bilgisayarda <strong>localhost</strong> adresinden yap.</p>
           : <AccessForm key={status?.setupRequired ? "setup" : "login"} setup={status?.setupRequired}
-              previousPassword={status?.legacyPasswordRequired} />}
+              previousPassword={status?.legacyPasswordRequired} notice={notice}
+              onForgot={status?.setupRequired ? undefined : (email) => { setNotice(undefined); setResetEmail(email); }} />}
     </main>
   );
 }

@@ -84,3 +84,7 @@ Apply `migrations/0002_income_end_date.sql` to existing databases before using e
 Apply `migrations/0003_expense_end_date.sql` to existing databases before using editable recurring expense end dates.
 
 Apply migrations `0004_scenarios.sql` through `0007_user_accounts.sql` in order to existing databases that have not received them. Open `http://localhost:5000` on the server computer to set the first account's email, password, and scenario PIN. The first account takes ownership of the existing records. Users who register afterward start with an empty ledger. Use the same account and server address on each device to access the same records.
+
+Apply migrations `0008_credit_cards.sql` through `0010_password_reset.sql` in order to existing databases that have not received them.
+
+Password reset uses the Resend email API. Set `RESEND_API_KEY` to the server's sending key and `PASSWORD_RESET_FROM` to a sender on your verified sending domain. Set `PASSWORD_RESET_BASE_URL` to the public HTTPS address of this Uz Finans installation. Local testing also accepts an HTTP localhost address. Set these on the server that stores the users' accounts, then restart the application.

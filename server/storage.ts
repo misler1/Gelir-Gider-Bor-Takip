@@ -1,7 +1,7 @@
 
 import { db } from "./db";
 import { 
-  incomes, incomeEntries, expenses, expenseEntries, banks,
+  incomes, incomeEntries, expenses, expenseEntries, banks, externalBankPayments,
   type Income, type IncomeEntry, type Expense, type ExpenseEntry, type Bank,
   type CreateBankRequest, type CreateIncomeRequest, type UpdateIncomeEntryRequest, type UpdateExpenseEntryRequest,
 } from "@shared/schema";
@@ -9,7 +9,7 @@ import type { BankPaymentRequest } from "@shared/routes";
 import { applyPaymentChanges, debtTypeLabel, istanbulDay } from "@shared/bank-debt";
 import { expenseAmounts, incomeAmounts } from "@shared/movement-rules";
 import { and, eq, exists, inArray, isNull, sql, type Column } from "drizzle-orm";
-import { amount, cents, dueDay, interestCharges, nextDue, projectBank, updatePlanTerms } from "@shared/bank-plan";
+import { amount, cents, dueDay, interestCharges, nextDue, projectBank, updatePlanTerms, validBankPaymentTerms } from "@shared/bank-plan";
 import { CreditCardStorage } from "./credit-cards";
 
 export class BankPaymentError extends Error {}
@@ -388,7 +388,7 @@ export class DatabaseStorage implements IStorage {
         ...row, canEnterActualPayment: !!row.rules?.credit && !row.isPaid && row.bankId === null,
       }));
       const activeBanks = await tx.select().from(banks)
-        .where(and(eq(banks.isActive, true), this.inScope(banks)));
+        .where(and(eq(banks.isActive, true), eq(banks.paidExternally, false), this.inScope(banks)));
       const installments = activeBanks.flatMap((bank) => projectBank(bank, day).rows.filter((row) => row.payment > 0).map((row) => ({
         id: -(bank.id * 1_000_000 + Number(row.month.replace("-", ""))),
         expenseId: null,
@@ -455,6 +455,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createBank(data: CreateBankRequest): Promise<Bank> {
+    if (!validBankPaymentTerms(data)) throw new BankPaymentError("Ödeme tarihini veya aylık ödeme tutarını kontrol edin.");
     const today = istanbulDay();
     const [newBank] = await db.insert(banks).values({
       ...data,
@@ -470,12 +471,23 @@ export class DatabaseStorage implements IStorage {
     return db.transaction(async (tx) => {
       const [bank] = await tx.select().from(banks).where(and(eq(banks.id, id), this.inScope(banks))).for("update");
       if (!bank) return;
+      const terms = { ...bank, ...updates };
+      if (!terms.paidExternally) terms.externalPayoffDay = null;
+      if (!validBankPaymentTerms(terms)) throw new BankPaymentError("Ödeme tarihini veya aylık ödeme tutarını kontrol edin.");
       const [updated] = await tx.update(banks).set({
         ...updates,
+        externalPayoffDay: terms.externalPayoffDay,
         ...updatePlanTerms(bank, updates, istanbulDay()),
       }).where(and(eq(banks.id, id), this.inScope(banks))).returning();
       return updated;
     });
+  }
+
+  async getExternalBankPayments(id: number) {
+    return db.select({ amount: externalBankPayments.amount, paidOn: externalBankPayments.paidOn })
+      .from(externalBankPayments).innerJoin(banks, eq(banks.id, externalBankPayments.bankId))
+      .where(and(eq(banks.id, id), this.inScope(banks)))
+      .orderBy(sql`${externalBankPayments.paidOn} desc`, externalBankPayments.requestId);
   }
 
   async recordBankPayment(id: number, input: BankPaymentRequest) {
@@ -486,6 +498,12 @@ export class DatabaseStorage implements IStorage {
       const [previous] = await tx.select({ amount: expenseEntries.amount }).from(expenseEntries)
         .where(and(eq(expenseEntries.bankPaymentKey, key), this.inScope(expenseEntries))).limit(1);
       if (previous) return previous;
+      const [previousExternal] = await tx.select({ amount: externalBankPayments.amount }).from(externalBankPayments)
+        .where(and(eq(externalBankPayments.bankId, id), eq(externalBankPayments.requestId, input.requestId)));
+      if (previousExternal) return { ...previousExternal, external: true as const };
+      if ((input.external ?? false) !== bank.paidExternally) {
+        throw new BankPaymentError("Ödeme kaynağı değişti. Banka bilgilerini yenileyip tekrar deneyin.");
+      }
 
       const now = new Date();
       const today = istanbulDay(now);
@@ -515,6 +533,12 @@ export class DatabaseStorage implements IStorage {
 
       const date = new Date(today);
       const paidAmount = amount(payment);
+      if (bank.paidExternally) {
+        await tx.insert(externalBankPayments).values({
+          bankId: id, requestId: input.requestId, amount: paidAmount, paidOn: today,
+        });
+        return { amount: paidAmount, external: true as const };
+      }
       const [source] = await tx.insert(expenses).values({
         scenarioId: this.scenarioId, ownerId: this.ownerId,
         name: `${bank.name} · ${installment ? "Taksit ödemesi" : "Ara ödeme"}`,

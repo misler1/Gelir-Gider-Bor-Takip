@@ -77,8 +77,10 @@ export interface BankProjection {
   currentDebt: number;
   closingDay: string | null;
   hasRemainder: boolean;
+  externalPayments?: { amount: string; paidOn: string }[];
 }
 
 export interface BankPaymentResult {
   amount: string;
+  external?: true;
 }

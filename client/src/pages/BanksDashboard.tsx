@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { Plus, Landmark, Trash2, ExternalLink, Edit2, TrendingDown, Wallet } from "lucide-react";
+import { nanoid } from "nanoid";
 import { Button } from "@/components/ui/button";
 import { Layout } from "@/components/Layout";
 import {
@@ -32,8 +33,9 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { useBanks, useDeleteBank, usePayBank } from "@/hooks/use-banks";
 import { useExpenseEntries } from "@/hooks/use-expenses";
-import { formatMoney, todayKey, toCents } from "@/lib/ledger";
+import { displayDate, formatMoney, todayKey, toCents } from "@/lib/ledger";
 import { debtTypeLabel, decimal } from "../../../shared/bank-debt";
+import { interestCharges } from "@shared/bank-plan";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 
 export default function BanksDashboard() {
@@ -49,7 +51,8 @@ export default function BanksDashboard() {
   const [isExtraPaymentOpen, setIsExtraPaymentOpen] = useState(false);
   const [paymentKey, setPaymentKey] = useState("");
 
-  const currentMonth = todayKey().slice(0, 7);
+  const today = todayKey();
+  const currentMonth = today.slice(0, 7);
   const totalMinPayment = entries?.filter((entry) => entry.bankMonth === currentMonth)
     .reduce((sum, entry) => sum + toCents(entry.amount), 0);
 
@@ -58,13 +61,14 @@ export default function BanksDashboard() {
     payBank({
       id: selectedBankId,
       kind: "extra",
+      external: banks?.find((bank) => bank.id === selectedBankId)?.paidExternally,
       requestId: paymentKey,
       amount: extraPaymentAmount.trim(),
     }, {
       onSuccess: (result) => {
         toast({
           title: "Ara ödeme kaydedildi",
-          description: `${formatMoney(toCents(result.amount))} cüzdandan düşüldü.`,
+          description: formatMoney(toCents(result.amount)) + (result.external ? " banka borcundan düşüldü." : " cüzdandan düşüldü."),
         });
         setIsExtraPaymentOpen(false);
         setExtraPaymentAmount("");
@@ -129,7 +133,7 @@ export default function BanksDashboard() {
                 onClick={() => {
                   setSelectedBankId(null);
                   setExtraPaymentAmount("");
-                  setPaymentKey(crypto.randomUUID());
+                  setPaymentKey(nanoid());
                 }}
               >
                 <div className="flex items-center gap-3">
@@ -199,13 +203,16 @@ export default function BanksDashboard() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {banks?.map((bank) => (
+          {banks?.map((bank) => {
+            const principal = toCents(bank.totalDebt);
+            const { interest, bsmv, kkdf } = interestCharges(bank, principal, bank.balanceDay ?? today, today);
+            return (
             <Card key={bank.id} className="border-border/50 shadow-md hover:shadow-lg transition-all group">
               <CardHeader className="pb-4">
                 <div className="flex justify-between items-start">
                   <div>
                     <CardTitle className="text-lg">{bank.name}</CardTitle>
-                    <CardDescription>{debtTypeLabel(bank.debtType)}</CardDescription>
+                    <CardDescription>{debtTypeLabel(bank.debtType)}{bank.paidExternally && " · Giderlere yansımayacak"}</CardDescription>
                   </div>
                   <div className="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
                     <Landmark className="w-5 h-5" />
@@ -214,9 +221,9 @@ export default function BanksDashboard() {
               </CardHeader>
               <CardContent className="space-y-4 pb-4">
                 <div>
-                  <p className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Kayıtlı borç</p>
+                  <p className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Bugünkü borç</p>
                   <p className="text-2xl font-bold text-foreground font-mono">
-                    {formatMoney(toCents(bank.totalDebt) + toCents(bank.unpaidCharges))}
+                    {formatMoney(principal + toCents(bank.unpaidCharges) + interest + bsmv + kkdf)}
                   </p>
                 </div>
                 
@@ -226,9 +233,10 @@ export default function BanksDashboard() {
                     <p className="font-medium">%{bank.interestRate.replace(".", ",")} <span className="text-[10px] text-muted-foreground">({bank.interestType === "Daily" ? "Günlük" : "Aylık"})</span></p>
                   </div>
                   <div>
-                    <p className="text-xs text-muted-foreground">Asgari Ödeme</p>
+                    <p className="text-xs text-muted-foreground">{bank.paidExternally ? "Kapatma tarihi" : "Asgari Ödeme"}</p>
                     <p className="font-medium text-rose-600">
-                      {bank.minPaymentType === "percentage" ? `%${bank.minPaymentAmount}` : formatMoney(toCents(bank.minPaymentAmount))}
+                      {bank.paidExternally ? (bank.externalPayoffDay ? displayDate(bank.externalPayoffDay) : "Belirlenmedi") :
+                        bank.minPaymentType === "percentage" ? `%${bank.minPaymentAmount}` : formatMoney(toCents(bank.minPaymentAmount))}
                     </p>
                   </div>
                 </div>
@@ -271,7 +279,8 @@ export default function BanksDashboard() {
                 </Link>
               </CardFooter>
             </Card>
-          ))}
+            );
+          })}
         </div>
       )}
     </Layout>

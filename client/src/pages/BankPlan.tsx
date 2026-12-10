@@ -1,9 +1,11 @@
 import { Link, useParams } from "wouter";
 import { ArrowLeft, CalendarDays, Landmark, Percent } from "lucide-react";
+import { nanoid } from "nanoid";
 import { Layout } from "@/components/Layout";
 import { StatCard } from "@/components/StatCard";
 import { BankInstallments } from "@/components/BankInstallments";
 import { Button } from "@/components/ui/button";
+import { recordRowHeight } from "@/components/ui/table";
 import { useBankPlan, useBanks, usePayBank, useUpdateBank } from "@/hooks/use-banks";
 import { useToast } from "@/hooks/use-toast";
 import { displayDate, formatMoney } from "@/lib/ledger";
@@ -26,8 +28,11 @@ export default function BankPlan() {
   const taxPercent = BANK_INTEREST_TAX * 100;
 
   function recordInstallment(month: string, amount: number) {
-    pay({ id: bankId, kind: "installment", month, amount, requestId: crypto.randomUUID() }, {
-      onSuccess: (result) => toast({ title: "Taksit kaydedildi", description: formatMoney(decimal(result.amount) * 100) + " cüzdandan düşüldü." }),
+    pay({ id: bankId, kind: "installment", month, amount, external: bank!.paidExternally, requestId: nanoid() }, {
+      onSuccess: (result) => toast({
+        title: result.external ? "Giderlere yansımayan ödeme kaydedildi" : "Taksit kaydedildi",
+        description: formatMoney(decimal(result.amount) * 100) + (result.external ? " banka borcundan düşüldü." : " cüzdandan düşüldü."),
+      }),
       onError: (error) => toast({ title: error.message, variant: "destructive" }),
     });
   }
@@ -48,13 +53,27 @@ export default function BankPlan() {
       <p className="text-sm text-muted-foreground">
         Plan, kalan anapara ve gerçek gün sayısı üzerinden tahmin edilir. Aylık oran 30 güne bölünür. Faize %{taxPercent} BSMV ve %{taxPercent} KKDF eklenir. Ekstreye özgü gecikme faizi ve ücretler bu planda yer almaz.
       </p>
+      {bank.paidExternally && <p className="rounded-lg border bg-card p-4 text-sm">
+        Bu borç Bankalar ve borçlar bölümünde takip edilir.
+        {bank.externalPayoffDay ? ` Planlanan kapatma tarihi ${displayDate(bank.externalPayoffDay)}.` : " Kapatma tarihi henüz belirlenmedi."}
+      </p>}
       <BankInstallments
         projection={projection}
         overrides={bank.customPayments}
         pending={isUpdating || isPaying}
-        onChange={(month, value) => update({ id: bankId, customPayments: { [month]: value } })}
+        external={bank.paidExternally}
+        onChange={bank.paidExternally ? undefined :
+          (month, value) => update({ id: bankId, customPayments: { [month]: value } })}
         onPay={(row) => recordInstallment(row.month, row.payment)}
       />
+      {!!projection.externalPayments?.length && <section className="rounded-xl border bg-card p-4">
+        <h2 className="mb-2 font-semibold">Giderlere yansımayan ödemeler</h2>
+        <ul className="divide-y text-sm">
+          {projection.externalPayments.map((payment, index) => <li key={index} className={`flex items-center justify-between ${recordRowHeight}`}>
+            <span>{displayDate(payment.paidOn)}</span><span>{formatMoney(decimal(payment.amount) * 100)}</span>
+          </li>)}
+        </ul>
+      </section>}
     </Layout>
   );
 }

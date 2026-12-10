@@ -8,10 +8,14 @@ export type BankPlanInput = Pick<Bank,
   "totalDebt" | "interestRate" | "interestType" | "minPaymentAmount" | "minPaymentType"
   | "paymentDueDay" | "isActive" | "balanceDay" | "nextPaymentDay" | "unpaidCharges"
   | "paidMonths" | "customPayments"
->;
+> & Partial<Pick<Bank, "paidExternally" | "externalPayoffDay">>;
 
 const MAX_MONTHS = 360;
 const DAY_MS = 86_400_000;
+
+export function validBankPaymentTerms(bank: Pick<Bank, "minPaymentAmount"> & Partial<Pick<Bank, "paidExternally" | "externalPayoffDay">>) {
+  return bank.paidExternally === true || (!bank.externalPayoffDay && decimal(bank.minPaymentAmount) > 0);
+}
 
 export function cents(value: string) {
   const amount = decimal(value);
@@ -76,6 +80,19 @@ export function projectBank(bank: BankPlanInput, today: string): BankProjection 
   let from = bank.balanceDay ?? today;
   const accrued = interestCharges(bank, principal, from, today);
   const currentDebt = principal + charges + accrued.interest + accrued.bsmv + accrued.kkdf;
+  if (bank.paidExternally) {
+    if (!bank.externalPayoffDay || !bank.isActive || currentDebt === 0) {
+      return { rows: [], currentDebt, closingDay: null, hasRemainder: false };
+    }
+    const day = [bank.externalPayoffDay, today, from].sort().at(-1)!;
+    const costs = interestCharges(bank, principal, from, day);
+    const startingDebt = principal + charges;
+    const payment = startingDebt + costs.interest + costs.bsmv + costs.kkdf;
+    return {
+      rows: [{ day, month: day.slice(0, 7), startingDebt, ...costs, payment, remainingDebt: 0 }],
+      currentDebt, closingDay: day, hasRemainder: false,
+    };
+  }
   const due = bank.paymentDueDay ?? 5;
   const firstDay = bank.nextPaymentDay ?? nextDue(from, due);
   const rows: BankProjection["rows"] = [];

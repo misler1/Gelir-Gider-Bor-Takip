@@ -27,6 +27,8 @@ export const errorSchemas = {
   }),
 };
 
+const bankPaymentRequestId = z.union([z.string().uuid(), z.string().regex(/^[A-Za-z0-9_-]{21}$/)]);
+
 export const api = {
   incomes: {
     list: {
@@ -173,8 +175,8 @@ export const api = {
       method: 'POST' as const,
       path: '/api/banks/:id/payments',
       input: z.discriminatedUnion('kind', [
-        z.object({ kind: z.literal('installment'), requestId: z.string().uuid(), month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), amount: z.number().int().positive().safe() }),
-        z.object({ kind: z.literal('extra'), requestId: z.string().uuid(), amount: z.string().trim().regex(/^\d{1,12}(?:[.,]\d{1,2})?$/) }),
+        z.object({ kind: z.literal('installment'), external: z.boolean().optional(), requestId: bankPaymentRequestId, month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), amount: z.number().int().positive().safe() }),
+        z.object({ kind: z.literal('extra'), external: z.boolean().optional(), requestId: bankPaymentRequestId, amount: z.string().trim().regex(/^\d{1,12}(?:[.,]\d{1,2})?$/) }),
       ]),
       responses: { 201: z.custom<BankPaymentResult>() },
     },

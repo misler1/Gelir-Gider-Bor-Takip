@@ -14,7 +14,7 @@ import { useToast } from "@/hooks/use-toast";
 import { BankInstallments } from "@/components/BankInstallments";
 import { insertBankSchema } from "@/shared/schema";
 import { applyPaymentChanges, debtTypes, istanbulDay, type BankPaymentChanges } from "../../../shared/bank-debt";
-import { nextDue, projectBank, updatePlanTerms } from "../../../shared/bank-plan";
+import { nextDue, projectBank, updatePlanTerms, validBankPaymentTerms } from "../../../shared/bank-plan";
 
 export default function AddBank() {
   const [, setLocation] = useLocation();
@@ -39,6 +39,8 @@ export default function AddBank() {
   const [minPayment, setMinPayment] = useState("");
   const [paymentDueDay, setPaymentDueDay] = useState("5");
   const [isActive, setIsActive] = useState(true);
+  const [paidExternally, setPaidExternally] = useState(false);
+  const [externalPayoffDay, setExternalPayoffDay] = useState("");
   const [paymentChanges, setPaymentChanges] = useState<BankPaymentChanges>({});
   const [isEditingPayment, setIsEditingPayment] = useState(false);
 
@@ -54,6 +56,8 @@ export default function AddBank() {
       setMinPayment(editingBank.minPaymentAmount);
       setPaymentDueDay(String(editingBank.paymentDueDay ?? 5));
       setIsActive(editingBank.isActive || false);
+      setPaidExternally(editingBank.paidExternally);
+      setExternalPayoffDay(editingBank.externalPayoffDay ?? "");
     }
   }, [editingBank]);
 
@@ -64,12 +68,14 @@ export default function AddBank() {
     interestRate,
     interestType,
     minPaymentType,
-    minPaymentAmount: minPayment,
+    minPaymentAmount: paidExternally && !minPayment.trim() ? "0" : minPayment,
     paymentDueDay: Number(paymentDueDay),
     isActive,
+    paidExternally,
+    externalPayoffDay: paidExternally ? externalPayoffDay || null : null,
     customPayments: paymentChanges,
   });
-  const payload = validation.success ? validation.data : undefined;
+  const payload = validation.success && validBankPaymentTerms(validation.data) ? validation.data : undefined;
   const today = istanbulDay();
   const planInput = payload && (!editId || editingBank) ? {
     totalDebt: payload.totalDebt,
@@ -79,6 +85,8 @@ export default function AddBank() {
     minPaymentType,
     paymentDueDay: Number(paymentDueDay),
     isActive,
+    paidExternally: payload.paidExternally,
+    externalPayoffDay: payload.externalPayoffDay,
     ...(editingBank ? updatePlanTerms(editingBank, payload, today) : {
       balanceDay: today,
       nextPaymentDay: nextDue(today, Number(paymentDueDay)),
@@ -170,7 +178,7 @@ export default function AddBank() {
                 <Input inputMode="decimal" id="debt" value={totalDebt} onChange={e => setTotalDebt(e.target.value)} placeholder="0,00" />
               </div>
 
-              <div className="space-y-2">
+              {!paidExternally && <div className="space-y-2">
                 <Label htmlFor="minPayment">Varsayılan aylık ödeme</Label>
                 <div className="flex gap-2">
                   <Input 
@@ -191,7 +199,7 @@ export default function AddBank() {
                     </SelectContent>
                   </Select>
                 </div>
-              </div>
+              </div>}
 
               <div className="space-y-2">
                 <Label htmlFor="interest">Vergi hariç faiz oranı (%)</Label>
@@ -211,15 +219,28 @@ export default function AddBank() {
                 </Select>
               </div>
 
-               <div className="space-y-2">
+              {!paidExternally && <div className="space-y-2">
                 <Label htmlFor="dueDay">Ödeme Günü (Ayın Kaçı?)</Label>
                 <Input type="number" min="1" max="31" id="dueDay" value={paymentDueDay} onChange={e => setPaymentDueDay(e.target.value)} />
-              </div>
+              </div>}
 
               <div className="flex items-center justify-between pt-6">
                 <Label>Aktif Durum</Label>
                 <Switch checked={isActive} onCheckedChange={setIsActive} />
               </div>
+            </div>
+            <div className="space-y-3 border-t pt-5">
+              <div className="flex items-center justify-between gap-3">
+                <Label htmlFor="bank-paid-externally">Giderlere Yansımayacak</Label>
+                <Switch id="bank-paid-externally" checked={paidExternally} onCheckedChange={setPaidExternally} />
+              </div>
+              {paidExternally && (
+                <div className="space-y-2">
+                  <Label htmlFor="external-payoff-day">Kapatma tarihi (isteğe bağlı)</Label>
+                  <Input id="external-payoff-day" type="date" value={externalPayoffDay} onChange={(event) => setExternalPayoffDay(event.target.value)} />
+                  <p className="text-sm text-muted-foreground">Tarih belli değilse boş bırakabilirsin. Bugünkü borç işleyen faizle güncellenir. Tarih seçersen o günün tahmini kapatma tutarını görürsün.</p>
+                </div>
+              )}
             </div>
 
           </CardContent>
@@ -230,9 +251,10 @@ export default function AddBank() {
           projection={projectBank(planInput, today)}
           overrides={planInput.customPayments}
           isDraft
+          external={paidExternally}
           pending={isPending}
           onEditingChange={setIsEditingPayment}
-          onChange={(month, value) => setPaymentChanges((changes) => ({ ...changes, [month]: value }))}
+          onChange={paidExternally ? undefined : (month, value) => setPaymentChanges((changes) => ({ ...changes, [month]: value }))}
         />
       )}
       <div className="flex flex-wrap justify-end gap-2">

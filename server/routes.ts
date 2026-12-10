@@ -309,7 +309,10 @@ export async function registerRoutes(
     try {
       const bank = await scopedStorage(res).getBank(Number(req.params.id));
       if (!bank) return res.status(404).json({ message: "Banka bulunamadı." });
-      res.json(projectBank(bank, istanbulDay()));
+      res.json({
+        ...projectBank(bank, istanbulDay()),
+        externalPayments: await scopedStorage(res).getExternalBankPayments(bank.id),
+      });
     } catch (error) {
       next(error);
     }
@@ -341,6 +344,7 @@ export async function registerRoutes(
       const bank = await scopedStorage(res).createBank(input);
       res.status(201).json(bank);
     } catch (err) {
+      if (err instanceof BankPaymentError) return res.status(400).json({ message: err.message });
       if (err instanceof z.ZodError) {
         return res.status(400).json({
           message: err.errors[0].code === "custom" ? err.errors[0].message : "Girilen bilgileri kontrol edin.",
@@ -358,6 +362,7 @@ export async function registerRoutes(
       if (!bank) return res.status(404).json({ message: "Banka bulunamadı." });
       res.json(bank);
     } catch (err) {
+      if (err instanceof BankPaymentError) return res.status(400).json({ message: err.message });
       if (err instanceof z.ZodError) {
         return res.status(400).json({
           message: err.errors[0].code === "custom" ? err.errors[0].message : "Girilen bilgileri kontrol edin.",

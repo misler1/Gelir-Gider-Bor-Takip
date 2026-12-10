@@ -10,12 +10,13 @@ import {
   type BankPaymentOverrides, type BankProjection,
 } from "../../../shared/bank-debt";
 
-export function BankInstallments({ projection, overrides, pending = false, isDraft = false, onChange, onPay, onEditingChange }: {
+export function BankInstallments({ projection, overrides, pending = false, isDraft = false, external = false, onChange, onPay, onEditingChange }: {
   projection: BankProjection;
   overrides: BankPaymentOverrides;
   pending?: boolean;
   isDraft?: boolean;
-  onChange: (month: string, value: BankPaymentOverride | null) => void | Promise<unknown>;
+  external?: boolean;
+  onChange?: (month: string, value: BankPaymentOverride | null) => void | Promise<unknown>;
   onPay?: (row: BankInstallment) => void;
   onEditingChange?: (editing: boolean) => void;
 }) {
@@ -28,7 +29,7 @@ export function BankInstallments({ projection, overrides, pending = false, isDra
   }, [isEditing, onEditingChange]);
 
   async function apply(value: BankPaymentOverride | null) {
-    if (!edit) return;
+    if (!edit || !onChange) return;
     if (value && !bankPaymentAmountPattern.test(value.amount.trim())) {
       toast({ title: "Geçerli bir taksit tutarı girin.", variant: "destructive" });
       return;
@@ -46,17 +47,20 @@ export function BankInstallments({ projection, overrides, pending = false, isDra
     if (edit) void apply({ amount: edit.amount, scope: edit.scope });
   }
 
+  const payoff = external ? projection.rows[0] : undefined;
   return (
     <section className="overflow-hidden rounded-xl border bg-card">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b p-4">
-        <h2 className="font-semibold">{isDraft ? "Ödeme planı önizlemesi" : "Planlanan taksitler"}</h2>
-        {projection.closingDay && (
+        <h2 className="font-semibold">{external ? "Kapatma hesabı" : isDraft ? "Ödeme planı önizlemesi" : "Planlanan taksitler"}</h2>
+        {payoff ? (
+          <p className="text-sm">Tahmini kapatma tutarı <strong className="ml-1 tabular-nums">{formatMoney(payoff.payment)}</strong></p>
+        ) : projection.closingDay && (
           <p className="text-sm text-muted-foreground">
             {projection.rows.filter((row) => row.payment > 0).length} ödeme · Tahmini kapanış {displayDate(projection.closingDay)}
           </p>
         )}
       </header>
-      {isDraft && (
+      {isDraft && !external && (
         <p className="px-4 pt-3 text-sm text-muted-foreground">
           Taksit değişiklikleri bankayı kaydettiğinde Gidenler ve Gelecek Dönemler ekranlarına yansır.
         </p>
@@ -66,10 +70,14 @@ export function BankInstallments({ projection, overrides, pending = false, isDra
           <AlertTriangle className="h-4 w-4 shrink-0" /> Girilen tutarlarla borç 360 ay içinde kapanmıyor.
         </p>
       )}
-      <Table>
+      {external && !payoff ? (
+        <p className="px-4 py-3 text-sm text-muted-foreground">
+          Bugünkü borç <strong className="ml-1 tabular-nums">{formatMoney(projection.currentDebt)}</strong>
+        </p>
+      ) : <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Taksit</TableHead>
+            <TableHead>{external ? "İşlem" : "Taksit"}</TableHead>
             <TableHead>Vade</TableHead>
             <TableHead className="text-right">Başlangıç borcu</TableHead>
             <TableHead className="text-right">Faiz</TableHead>
@@ -90,13 +98,13 @@ export function BankInstallments({ projection, overrides, pending = false, isDra
             return (
               <Fragment key={row.month}>
                 <TableRow tone="expense" record>
-                  <TableCell className="whitespace-nowrap">{index + 1}. ay</TableCell>
+                  <TableCell className="whitespace-nowrap">{external ? "Kapatma" : `${index + 1}. ay`}</TableCell>
                   <TableCell className="whitespace-nowrap">{displayDate(row.day)}</TableCell>
                   {[row.startingDebt, row.interest, row.bsmv, row.kkdf].map((amount, column) => (
                     <TableCell key={column} className="whitespace-nowrap text-right tabular-nums">{formatMoney(amount)}</TableCell>
                   ))}
                   <TableCell className="text-right">
-                    <div className="flex flex-col items-end whitespace-nowrap">
+                  {onChange ? <div className="flex flex-col items-end whitespace-nowrap">
                       <Button
                         variant="ghost"
                         size="sm"
@@ -116,7 +124,7 @@ export function BankInstallments({ projection, overrides, pending = false, isDra
                           {override.scope === "following" ? "Bu ay ve sonrası" : "Yalnızca bu ay"}
                         </span>
                       )}
-                    </div>
+                  </div> : formatMoney(row.payment)}
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-right tabular-nums">{formatMoney(row.remainingDebt)}</TableCell>
                   {onPay && (
@@ -171,7 +179,7 @@ export function BankInstallments({ projection, overrides, pending = false, isDra
             );
           })}
         </TableBody>
-      </Table>
+      </Table>}
     </section>
   );
 }

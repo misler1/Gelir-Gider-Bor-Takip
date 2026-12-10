@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AccessStatus } from "@shared/access";
 
 const statusKey = ["/api/auth/status"];
-type AccessInput = { email?: string; password?: string; pin?: string; currentPassword?: string };
+type AccessInput = { email?: string; password?: string; pin?: string; currentPassword?: string; token?: string };
 
 async function accessRequest(path: string, data?: AccessInput): Promise<AccessStatus> {
   const response = await fetchApp(`/api/auth/${path}`, data === undefined ? undefined : {

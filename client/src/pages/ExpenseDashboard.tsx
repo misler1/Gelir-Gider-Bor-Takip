@@ -1,5 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { Fragment, useState } from "react";
+import { nanoid } from "nanoid";
 import { MovementLabelBadge } from "@/components/MovementLabelBadge";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -211,7 +212,7 @@ export default function ExpenseDashboard() {
                         } else if (e.bankMonth) {
                           payBank({
                             id: e.bankId, kind: "installment", month: e.bankMonth,
-                            amount: toCents(e.amount), requestId: crypto.randomUUID(),
+                            amount: toCents(e.amount), requestId: nanoid(),
                           }, { onError: (error) => toast({ title: error.message, variant: "destructive" }) });
                         }
                       }}

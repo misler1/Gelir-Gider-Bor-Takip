@@ -30,6 +30,12 @@ export const appSessions = pgTable("app_sessions", {
   scenariosUntil: timestamp("scenarios_until", { withTimezone: true }),
 });
 
+export const passwordResetTokens = pgTable("password_reset_tokens", {
+  ownerId: ownerColumn().primaryKey(),
+  tokenHash: text("token_hash").notNull().unique(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+
 export const scenarios = pgTable("scenarios", {
   id: serial("id").primaryKey(),
   ownerId: ownerColumn(),
@@ -158,6 +164,8 @@ export const banks = pgTable("banks", {
   minPaymentAmount: text("min_payment_amount").notNull(),
   paymentDueDay: integer("payment_due_day").default(5),
   isActive: boolean("is_active").default(true),
+  paidExternally: boolean("paid_externally").notNull().default(false),
+  externalPayoffDay: date("external_payoff_day"),
   balanceDay: date("balance_day"),
   nextPaymentDay: date("next_payment_day"),
   unpaidCharges: text("unpaid_charges").notNull().default("0"),
@@ -171,6 +179,13 @@ export const banks = pgTable("banks", {
     remainingDebt: string;
   }[]>().notNull().default([]),
 }, (table) => [index("banks_scenario_idx").on(table.scenarioId), index("banks_owner_idx").on(table.ownerId)]);
+
+export const externalBankPayments = pgTable("external_bank_payments", {
+  bankId: integer("bank_id").notNull().references(() => banks.id, { onDelete: "cascade" }),
+  requestId: text("request_id").notNull(),
+  amount: text("amount").notNull(),
+  paidOn: date("paid_on").notNull(),
+}, (table) => [uniqueIndex("external_bank_payments_request_idx").on(table.bankId, table.requestId)]);
 
 // === SCHEMAS ===
 const movementLabel = z.string().trim().min(1).max(60).nullable().optional();
@@ -188,7 +203,8 @@ export const insertBankSchema = createInsertSchema(banks).omit({
 }).extend({
   totalDebt: z.string().trim().regex(/^\d{1,10}(?:[.,]\d{1,2})?$/),
   interestRate: z.string().trim().regex(/^\d{1,3}(?:[.,]\d{1,8})?$/),
-  minPaymentAmount: z.string().trim().regex(bankPaymentAmountPattern).refine((value) => Number(value.replace(",", ".")) > 0),
+  minPaymentAmount: z.string().trim().regex(bankPaymentAmountPattern),
+  externalPayoffDay: z.string().date().nullable().optional(),
   paymentDueDay: z.number().int().min(1).max(31).optional(),
   customPayments: z.record(
     z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),

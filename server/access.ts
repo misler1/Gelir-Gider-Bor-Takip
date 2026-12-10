@@ -1,11 +1,12 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import { and, eq, gt, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, lt, lte, sql } from "drizzle-orm";
 import { Router, type CookieOptions, type Express, type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import { z } from "zod";
 import { accountEmail, appPassword, scenarioPin, type AccessStatus } from "@shared/access";
-import { appAccess, appSessions, banks, expenses, expenseEntries, incomes, incomeEntries, scenarios } from "@shared/schema";
+import { appAccess, appSessions, banks, expenses, expenseEntries, incomes, incomeEntries, passwordResetTokens, scenarios } from "@shared/schema";
 import { db } from "./db";
+import { passwordResetMailConfig, sendPasswordReset } from "./password-reset-email";
 
 const derive = promisify(scrypt);
 const cookieName = "uz_finans_session";
@@ -15,6 +16,9 @@ const attemptWindow = 10 * 60 * 1000;
 const registration = z.object({ email: accountEmail, password: appPassword, pin: scenarioPin });
 const setupInput = registration.extend({ currentPassword: appPassword.optional() });
 const login = registration.pick({ email: true, password: true });
+const resetPassword = z.object({ token: z.string().regex(/^[0-9a-f]{64}$/), password: appPassword });
+const resetDuration = 30 * 60 * 1000;
+const resetCooldown = 60_000;
 
 async function protect(secret: string) {
   const salt = randomBytes(16).toString("hex");
@@ -64,18 +68,27 @@ function accessStatus(req: Request, setupRequired: boolean, session?: Session, l
   };
 }
 
-async function openSession(req: Request, ownerId: number, email: string) {
+async function openSession(req: Request, ownerId: number, email: string, passwordHash: string) {
   const token = randomBytes(32).toString("hex");
   const previous = await getSession(req);
   const now = new Date();
   const [session] = await db.transaction(async (tx) => {
+    const [account] = await tx.select({ id: appAccess.id }).from(appAccess)
+      .where(and(eq(appAccess.id, ownerId), eq(appAccess.passwordHash, passwordHash))).for("update");
+    if (!account) return [];
     await tx.delete(appSessions).where(lte(appSessions.expiresAt, now));
     if (previous) await tx.delete(appSessions).where(eq(appSessions.tokenHash, previous.tokenHash));
     return tx.insert(appSessions).values({
       tokenHash: hashToken(token), ownerId, expiresAt: new Date(now.getTime() + sessionDuration),
     }).returning();
   });
-  return { token, session: { ...session, email } };
+  return session && { token, session: { ...session, email } };
+}
+
+function issueSession(res: Response, req: Request, issued: Awaited<ReturnType<typeof openSession>>) {
+  if (!issued) return res.status(401).json({ message: "Şifre değişti. Yeni şifreyle giriş yapın." });
+  const { token, session } = issued;
+  return res.cookie(cookieName, token, { ...cookieOptions(req), maxAge: sessionDuration }).json(accessStatus(req, false, session));
 }
 
 function verify(kind: "password" | "pin", secret: string, identity: { id: number } | { email: string }) {
@@ -96,7 +109,7 @@ function verify(kind: "password" | "pin", secret: string, identity: { id: number
     const window = valid ? null : inWindow ? storedWindow : new Date(now + attemptWindow);
     await tx.update(appAccess).set(pin ? { pinFailures: failures, pinWindow: window }
       : { passwordFailures: failures, passwordWindow: window }).where(eq(appAccess.id, account.id));
-    return valid ? account.id : "denied" as const;
+    return valid ? { id: account.id, passwordHash: account.passwordHash } : "denied" as const;
   });
 }
 
@@ -119,6 +132,8 @@ const requireSession = asyncHandler(async (req, res, next) => {
 
 export function registerAccess(app: Express) {
   const auth = Router();
+  const resetRequests = new Map<string, { count: number; until: number }>();
+  let nextResetCleanup = 0;
   app.use("/api", (req, res, next) => {
     res.set("Cache-Control", "no-store");
     const origin = req.get("origin");
@@ -141,7 +156,7 @@ export function registerAccess(app: Express) {
       if (!input.data.currentPassword) return res.status(400).json({ message: "Önceki giriş şifrenizi girin." });
       const verified = await verify("password", input.data.currentPassword, { id: legacyId });
       if (verified === "limited") return res.status(429).json({ message: "Çok fazla deneme. Birkaç dakika sonra tekrar deneyin." });
-      if (verified !== legacyId) return res.status(401).json({ message: "Önceki şifre yanlış." });
+      if (verified === "denied" || verified.id !== legacyId) return res.status(401).json({ message: "Önceki şifre yanlış." });
     }
     const { email, password, pin } = input.data;
     const [passwordHash, pinHash] = await Promise.all([protect(password), protect(pin)]);
@@ -165,8 +180,7 @@ export function registerAccess(app: Express) {
       return account;
     });
     if (!created) return res.status(409).json({ message: "Kurulum tamamlanmış. Şifrenizle giriş yapın." });
-    const { session, token } = await openSession(req, created.id, email);
-    res.cookie(cookieName, token, { ...cookieOptions(req), maxAge: sessionDuration }).json(accessStatus(req, false, session));
+    return issueSession(res, req, await openSession(req, created.id, email, passwordHash));
   }));
   auth.post("/register", asyncHandler(async (req, res) => {
     const input = registration.safeParse(req.body);
@@ -176,8 +190,7 @@ export function registerAccess(app: Express) {
     const [passwordHash, pinHash] = await Promise.all([protect(password), protect(pin)]);
     const [created] = await db.insert(appAccess).values({ email, passwordHash, pinHash }).onConflictDoNothing().returning({ id: appAccess.id });
     if (!created) return res.status(409).json({ message: "Bu e-posta ile zaten bir hesap var." });
-    const { session, token } = await openSession(req, created.id, email);
-    res.cookie(cookieName, token, { ...cookieOptions(req), maxAge: sessionDuration }).json(accessStatus(req, false, session));
+    return issueSession(res, req, await openSession(req, created.id, email, passwordHash));
   }));
   auth.post("/login", asyncHandler(async (req, res) => {
     const input = login.safeParse(req.body);
@@ -186,8 +199,70 @@ export function registerAccess(app: Express) {
     const result = await verify("password", password, { email });
     if (result === "limited") return res.status(429).json({ message: "Çok fazla deneme. Birkaç dakika sonra tekrar deneyin." });
     if (result === "denied") return res.status(401).json({ message: "E-posta veya şifre yanlış." });
-    const { session, token } = await openSession(req, result, email);
-    res.cookie(cookieName, token, { ...cookieOptions(req), maxAge: sessionDuration }).json(accessStatus(req, false, session));
+    return issueSession(res, req, await openSession(req, result.id, email, result.passwordHash));
+  }));
+  auth.post("/password-reset/request", asyncHandler(async (req, res) => {
+    const input = accountEmail.safeParse(req.body?.email);
+    if (!input.success) return res.status(400).json({ message: "Geçerli bir e-posta adresi girin." });
+    const mail = passwordResetMailConfig();
+    if (!mail) return res.status(503).json({ message: "Bu sunucuda şifre sıfırlama e-postası henüz yapılandırılmamış." });
+
+    const now = Date.now();
+    if (now >= nextResetCleanup) {
+      for (const [ip, limit] of resetRequests) if (limit.until <= now) resetRequests.delete(ip);
+      nextResetCleanup = now + resetCooldown;
+    }
+    const ip = req.socket.remoteAddress ?? "";
+    const previous = resetRequests.get(ip);
+    const limit = previous && previous.until > now ? previous : { count: 0, until: now + resetCooldown };
+    if (limit.count >= 10 || (!previous && resetRequests.size >= 10_000)) {
+      return res.status(429).json({ message: "Çok fazla istek. Bir dakika sonra tekrar deneyin." });
+    }
+    limit.count++;
+    resetRequests.set(ip, limit);
+
+    const accepted = () => res.status(202).json({ message: "Adres kayıtlıysa şifre sıfırlama bağlantısı e-postayla gönderilir." });
+    const [account] = await db.select({ id: appAccess.id }).from(appAccess).where(eq(appAccess.email, input.data));
+    if (!account) return accepted();
+    const token = randomBytes(32).toString("hex");
+    const tokenHash = hashToken(token);
+    const expiresAt = new Date(now + resetDuration);
+    const [issued] = await db.insert(passwordResetTokens).values({ ownerId: account.id, tokenHash, expiresAt })
+      .onConflictDoUpdate({
+        target: passwordResetTokens.ownerId,
+        set: { tokenHash, expiresAt },
+        setWhere: lt(passwordResetTokens.expiresAt, new Date(now + resetDuration - resetCooldown)),
+      }).returning({ ownerId: passwordResetTokens.ownerId });
+    if (!issued) return accepted();
+
+    try {
+      await sendPasswordReset(mail, input.data, token);
+    } catch (error) {
+      // A timeout can occur after delivery, so keep the issued link valid.
+      console.error("Şifre sıfırlama e-postası doğrulanamadı.", error instanceof Error ? error.name : "Error");
+    }
+    return accepted();
+  }));
+  auth.post("/password-reset/complete", asyncHandler(async (req, res) => {
+    const input = resetPassword.safeParse(req.body);
+    const invalid = () => res.status(400).json({ message: "Bağlantıyı ve şifreyi kontrol edin. Gerekirse yeni bağlantı isteyin." });
+    if (!input.success) return invalid();
+    const tokenHash = hashToken(input.data.token);
+    const match = and(eq(passwordResetTokens.tokenHash, tokenHash), gt(passwordResetTokens.expiresAt, sql`now()`));
+    const [issued] = await db.select({ ownerId: passwordResetTokens.ownerId }).from(passwordResetTokens).where(match);
+    if (!issued) return invalid();
+    const passwordHash = await protect(input.data.password);
+    const changed = await db.transaction(async (tx) => {
+      await tx.select({ id: appAccess.id }).from(appAccess).where(eq(appAccess.id, issued.ownerId)).for("update");
+      const [reset] = await tx.delete(passwordResetTokens).where(match).returning({ ownerId: passwordResetTokens.ownerId });
+      if (!reset) return false;
+      await tx.update(appAccess).set({ passwordHash, passwordFailures: 0, passwordWindow: null })
+        .where(eq(appAccess.id, reset.ownerId));
+      await tx.delete(appSessions).where(eq(appSessions.ownerId, reset.ownerId));
+      return true;
+    });
+    if (!changed) return invalid();
+    return res.clearCookie(cookieName, cookieOptions(req)).json(accessStatus(req, false));
   }));
   auth.post("/logout", asyncHandler(async (req, res) => {
     const session = await getSession(req);

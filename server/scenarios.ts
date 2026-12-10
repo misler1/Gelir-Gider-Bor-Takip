@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, type Column } from "drizzle-orm";
 import type { z } from "zod";
-import { banks, cardActivity, creditCards, expenses, expenseEntries, incomes, incomeEntries, scenarios, scenarioInput } from "@shared/schema";
+import { banks, externalBankPayments, cardActivity, creditCards, expenses, expenseEntries, incomes, incomeEntries, scenarios, scenarioInput } from "@shared/schema";
 import { db } from "./db";
 
 export function listScenarios(ownerId: number) {
@@ -44,6 +44,15 @@ export function createScenario(ownerId: number, input: z.infer<typeof scenarioIn
     for (const { id, ...original } of await tx.select().from(banks).where(main(banks))) {
       const [copy] = await tx.insert(banks).values({ ...original, scenarioId }).returning({ id: banks.id });
       bankIds.set(id, copy.id);
+    }
+    if (bankIds.size) {
+      const payments = await tx.select().from(externalBankPayments)
+        .where(inArray(externalBankPayments.bankId, [...bankIds.keys()]));
+      for (let offset = 0; offset < payments.length; offset += 500) {
+        await tx.insert(externalBankPayments).values(payments.slice(offset, offset + 500).map((row) => ({
+          ...row, bankId: bankIds.get(row.bankId)!,
+        })));
+      }
     }
 
     const incomeRows = await tx.select().from(incomeEntries).where(main(incomeEntries));
