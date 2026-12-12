@@ -36,7 +36,7 @@ export default function Scenarios() {
     onSuccess: (scenario) => {
       queryClient.setQueryData([`${scenariosPath}/${scenario.id}`], scenario);
       void queryClient.invalidateQueries({ queryKey: [scenariosPath] });
-      navigate(`/scenarios/${scenario.id}/wallet`);
+      navigate(`/scenarios/${scenario.id}`);
     },
   });
 
@@ -104,7 +104,7 @@ export default function Scenarios() {
           <ul className="divide-y">
             {scenarios.map((scenario) => (
               <li key={scenario.id} className={recordRowHeight}>
-                <Link href={`/scenarios/${scenario.id}/wallet`}
+                <Link href={`/scenarios/${scenario.id}`}
                   className="flex h-full items-center justify-between gap-3 rounded-md px-3 hover:bg-muted">
                   <span className="min-w-0 truncate font-medium" title={scenario.name}>{scenario.name}</span>
                   <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />

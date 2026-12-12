@@ -8,6 +8,7 @@
     "dev": "tsx watch server/index.ts",
     "check": "tsc --noEmit",
     "build": "npm run check && tsx script/build.ts",
+    "build:vercel": "npm run check && tsx script/build.ts --vercel",
     "start": "node dist/index.cjs",
     "db:push": "drizzle-kit push"
   },

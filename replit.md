@@ -88,3 +88,5 @@ Apply migrations `0004_scenarios.sql` through `0007_user_accounts.sql` in order 
 Apply migrations `0008_credit_cards.sql` through `0010_password_reset.sql` in order to existing databases that have not received them.
 
 Password reset uses the Resend email API. Set `RESEND_API_KEY` to the server's sending key and `PASSWORD_RESET_FROM` to a sender on your verified sending domain. Set `PASSWORD_RESET_BASE_URL` to the public HTTPS address of this Uz Finans installation. Local testing also accepts an HTTP localhost address. Set these on the server that stores the users' accounts, then restart the application.
+
+The Vercel project uses the repository root as its Root Directory. Use the repository's `vercel.json` build command, with the framework preset set to Other and no Output Directory override. The build publishes the client and the Express API together, so account requests use the same HTTPS origin as the app. Set `DATABASE_URL` on the Vercel project to a PostgreSQL database reachable from Vercel, after applying the application schema. Initial account setup still uses a direct local application session connected to that database.

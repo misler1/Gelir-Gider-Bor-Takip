@@ -1,6 +1,5 @@
 
 import { Router, type Express, type NextFunction, type Request, type Response } from "express";
-import type { Server } from "http";
 import { BankPaymentError, DatabaseStorage, ScheduleConflict } from "./storage";
 import { api } from "@shared/routes";
 import { scenarioInput } from "@shared/schema";
@@ -11,10 +10,7 @@ import { projectBank } from "@shared/bank-plan";
 import { cardPaymentInput, cardPurchaseInput, creditCardInput, creditCardsPath } from "@shared/credit-cards";
 import { CardError } from "./credit-cards";
 
-export async function registerRoutes(
-  httpServer: Server,
-  app: Express
-): Promise<Server> {
+export function registerRoutes(app: Express) {
 
   const ledger = Router();
   const handle = (handler: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) =>
@@ -378,5 +374,4 @@ export async function registerRoutes(
     res.sendStatus(204);
   }));
 
-  return httpServer;
 }

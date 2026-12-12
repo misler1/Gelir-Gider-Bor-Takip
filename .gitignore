@@ -1,6 +1,8 @@
 node_modules
 dist
+/.vercel/
 /.env
+/.env.local
 /.local/postgres/
 .DS_Store
 server/public

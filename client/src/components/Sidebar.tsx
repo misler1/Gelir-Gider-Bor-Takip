@@ -1,59 +1,27 @@
-import { useContext } from "react";
 import { Link, useLocation } from "wouter";
-import {
-  ArrowDownLeft,
-  Wallet,
-  CreditCard,
-  Receipt,
-  Landmark,
-  Layers,
-  LockKeyhole,
-  LogOut,
-} from "lucide-react";
+import { LockKeyhole, LogOut } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { ScenarioContext } from "@/lib/scenario";
 import { AppBrand } from "@/components/AppBrand";
 import { useAccess } from "@/lib/access";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { recordRowHeight } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
+import { isNavigationActive, mainNavigation, moreNavigation, navigationHref } from "@/lib/navigation";
 
-const items = [
-  { href: "/wallet", icon: Wallet, label: "Hesap (Cüzdan)" },
-  { href: "/income", icon: ArrowDownLeft, label: "Gelenler" },
-  { href: "/expenses", icon: Receipt, label: "Gidenler" },
-  { href: "/banks", icon: Landmark, label: "Bankalar ve borçlar" },
-  { href: "/credit-cards", icon: CreditCard, label: "Kredi Kartlarım" },
-  { href: "/scenarios", icon: Layers, label: "Senaryolar" },
-];
-
-export function Sidebar({ mobile = false, onNavigate }: {
-  mobile?: boolean;
-  onNavigate?: () => void;
-}) {
+export function Sidebar() {
   const [location] = useLocation();
-  const scenario = useContext(ScenarioContext);
-  const { status, submit } = useAccess();
-  const { toast } = useToast();
-  const access = useMutation({
-    mutationFn: (action: "logout" | "scenarios/lock") => submit(action),
-    onError: (error) => toast({ title: error.message, variant: "destructive" }),
-  });
-
   return (
-    <aside className={cn("flex-col border-r border-border bg-card", mobile ? "flex h-full w-full" : "hidden min-h-screen w-64 md:flex")}>
+    <aside className="hidden min-h-screen w-64 shrink-0 flex-col border-r border-border bg-card md:flex">
       <AppBrand className="px-6 pb-4 pt-8" />
 
       <nav className="flex-1 px-4 py-4 space-y-2">
-        {items.map((item) => {
-          const home = scenario ? "/wallet" : "/income";
-          const isActive = location.startsWith(item.href) || (location === "/" && item.href === home);
+        {[...mainNavigation, ...moreNavigation].map((item) => {
+          const isActive = isNavigationActive(location, item.href);
           return (
             <Link
               key={item.href}
-              href={item.href === "/scenarios" ? "~/scenarios" : item.href}
-              onClick={onNavigate}
+              href={navigationHref(item.href)}
               aria-current={isActive ? "page" : undefined}
               className={cn(
                 "flex items-center gap-3 px-4 rounded-xl transition-all duration-200 cursor-pointer group",
@@ -75,7 +43,23 @@ export function Sidebar({ mobile = false, onNavigate }: {
         })}
       </nav>
       <div className="space-y-1 border-t border-border p-4">
-        {status?.scenariosUntil && (scenario || location === "/scenarios") && (
+        <AccountActions />
+      </div>
+    </aside>
+  );
+}
+
+export function AccountActions() {
+  const { status, submit } = useAccess();
+  const { toast } = useToast();
+  const access = useMutation({
+    mutationFn: (action: "logout" | "scenarios/lock") => submit(action),
+    onError: (error) => toast({ title: error.message, variant: "destructive" }),
+  });
+
+  return (
+    <>
+        {status?.scenariosUntil && (
           <Button variant="ghost" className="w-full justify-start" disabled={access.isPending}
             onClick={() => access.mutate("scenarios/lock")}>
             <LockKeyhole aria-hidden="true" /> Senaryoları kilitle
@@ -85,7 +69,6 @@ export function Sidebar({ mobile = false, onNavigate }: {
           onClick={() => access.mutate("logout")}>
           <LogOut aria-hidden="true" /> Çıkış yap
         </Button>
-      </div>
-    </aside>
+    </>
   );
 }

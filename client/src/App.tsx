@@ -19,13 +19,16 @@ import BankPlan from "@/pages/BankPlan";
 import CreditCards, { CreditCardDetail } from "@/pages/CreditCards";
 import { ExpectedWallet, Wallet } from "@/pages/Wallet";
 import Scenarios from "@/pages/Scenarios";
+import Home from "@/pages/Home";
+import More from "@/pages/More";
 import { AccessProvider } from "@/lib/access";
 import { LoginGate, ScenarioGate } from "@/components/AccessGate";
 
-function LedgerRoutes({ scenario = false }: { scenario?: boolean }) {
+function LedgerRoutes() {
   return (
     <Switch>
-      <Route path="/" component={scenario ? Wallet : IncomeDashboard} />
+      <Route path="/" component={Home} />
+      <Route path="/more" component={More} />
       <Route path="/wallet" component={Wallet} />
       <Route path="/wallet/expected" component={ExpectedWallet} />
       
@@ -56,7 +59,7 @@ function ScenarioWorkspace({ id }: { id: string }) {
   if (scenario.isError) return <Layout><p role="alert">Senaryo açılamadı.</p></Layout>;
   return (
     <ScenarioContext.Provider value={scenario.data}>
-      <LedgerRoutes scenario />
+      <LedgerRoutes />
     </ScenarioContext.Provider>
   );
 }

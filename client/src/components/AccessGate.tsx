@@ -149,6 +149,7 @@ function readResetToken() {
 
 export function LoginGate({ children }: { children: ReactNode }) {
   const { status, loading, failed, refresh } = useAccess();
+  const [online, setOnline] = useState(() => navigator.onLine);
   const [resetToken, setResetToken] = useState(readResetToken);
   const [resetEmail, setResetEmail] = useState<string>();
   const [notice, setNotice] = useState<string>();
@@ -157,6 +158,16 @@ export function LoginGate({ children }: { children: ReactNode }) {
     const update = () => setResetToken(readResetToken());
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
+  }, []);
+
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
   }, []);
 
   function closeReset() {
@@ -174,7 +185,8 @@ export function LoginGate({ children }: { children: ReactNode }) {
   if (status?.sessionUntil && status.sessionUntil > Date.now()) return <div key={status.email}>{children}</div>;
   return (
     <main className="flex min-h-screen items-center justify-center bg-muted/30 p-4">
-      {loading ? <p role="status">Uz Finans açılıyor…</p>
+      {!online ? <p role="status" className="text-center">Çevrimdışısın. Hesabını açmak için internet bağlantısı bekleniyor.</p>
+        : loading ? <p role="status">Uz Finans açılıyor…</p>
         : failed ? (
           <div className="space-y-3 text-center">
             <p role="alert">Bağlantı kurulamadı.</p>
